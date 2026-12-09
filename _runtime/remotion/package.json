@@ -1,0 +1,30 @@
+{
+  "name": "vp-remotion-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The shared Remotion engine of the video production workspace. Every render goes through run.mjs; each project keeps its own entry in clients/<Client>/<project>/remotion/.",
+  "scripts": {
+    "browser": "remotion browser ensure"
+  },
+  "dependencies": {
+    "@remotion/animation-utils": "4.0.547",
+    "@remotion/bundler": "4.0.547",
+    "@remotion/cli": "4.0.547",
+    "@remotion/fonts": "4.0.547",
+    "@remotion/layout-utils": "4.0.547",
+    "@remotion/motion-blur": "4.0.547",
+    "@remotion/noise": "4.0.547",
+    "@remotion/paths": "4.0.547",
+    "@remotion/renderer": "4.0.547",
+    "@remotion/shapes": "4.0.547",
+    "@remotion/transitions": "4.0.547",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "remotion": "4.0.547"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.18",
+    "typescript": "5.9.3"
+  }
+}

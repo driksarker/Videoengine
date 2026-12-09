@@ -1,0 +1,10 @@
+{
+  "extends": "../../../../_runtime/remotion/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@engine": ["../../../../_runtime/remotion/src/lib/index.ts"],
+      "*": ["../../../../_runtime/remotion/node_modules/@types/*", "../../../../_runtime/remotion/node_modules/*"]
+    }
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,51 @@
+# Video Production Workspace - the pipelines
+
+Two pipelines over two shelves. The edit pipeline runs once per project; the preset pipeline runs once per
+new style and feeds stage 04.
+
+## Edit pipeline (`stages/`): raw clips in, master out
+
+| Stage | Job | Checked by |
+|---|---|---|
+| [01_intake](stages/01_intake/CONTEXT.md) | pick the client and the project | the person confirms the line read back |
+| [02_raw-clips](stages/02_raw-clips/CONTEXT.md) | gather and index the raw clips | the person confirms the clip list |
+| [03_format](stages/03_format/CONTEXT.md) | set the format (9:16 today) | a script: the record has a format |
+| [04_preset](stages/04_preset/CONTEXT.md) | choose a preset, or make one | the person's pick |
+| [05_prep](stages/05_prep/CONTEXT.md) | transcript, silence cut, 9:16 clip | the person watches the clip |
+| [06_plan](stages/06_plan/CONTEXT.md) | planning document; the person plans | the person says it is planned |
+| [07_captions](stages/07_captions/CONTEXT.md) | assets, timeline, caption design | the person approves the caption sheet |
+| [08_storyboard](stages/08_storyboard/CONTEXT.md) | stills of the key moments | the person approves the storyboard |
+| [09_scenes](stages/09_scenes/CONTEXT.md) | animate, fill in between, draft | the person approves the draft |
+| [10_sound](stages/10_sound/CONTEXT.md) | sound effects, music, master | the person watches the master |
+
+## Preset pipeline (`preset-making/`): references and a board in, a preset out
+
+See [preset-making/CONTEXT.md](preset-making/CONTEXT.md). Its product is a folder in `presets/`.
+
+## Factory and product
+
+- Factory (stable, every run): `_shared/`, each stage's `references/`, `_templates/`, `_tools/`, `_runtime/`,
+  and every finished preset in `presets/`.
+- Product (new each run): `clients/<Client>/<YYYY-MM-DD_project>/` and `preset-making/runs/<preset>/`.
+
+Contracts live in `stages/`; their output goes to the project folder, in a folder with the stage's name.
+Stages 01 to 04 write the project's record (`CONTEXT.md` frontmatter) and the raw-clips folder instead.
+
+## Naming
+
+- Client folder: the client's name as typed, minus characters Windows or the tools reject (`Acme Co`).
+- Project folder: `YYYY-MM-DD_project-name`, lowercase with hyphens (`2026-12-09_focus-tips`). The same name is
+  used for its raw clips: `clients/<Client>/raw-clips/<YYYY-MM-DD_project>/`.
+- Preset folder: lowercase with hyphens. References are `P01`, `P02`...; animations are `P03-A06 <name>`.
+
+## Status
+
+Status is what exists on disk. A project stage is finished when its folder holds `check.md` whose first line
+is `pass`. `python _tools/vp.py status` reads this and rewrites the one `status:` line in each project record.
+`_index.md` files are generated (`_tools/index.py`); never edit them.
+
+## One invariant broken on purpose
+
+ICM writes `check.md` only for checks a script or a model makes. Here a person's approval is recorded too
+(`vp check pass ...`), because several people share this workspace and the next session must be able to tell
+from disk that a stage was approved. The agent writes it only after the person has said so.

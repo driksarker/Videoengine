@@ -1,0 +1,9 @@
+# Python 3.12. Install: py -3.12 -m venv .venv  then  .venv/Scripts/python -m pip install -r requirements.txt
+faster-whisper>=1.2
+# CUDA runtime for faster-whisper on the GPU (cuBLAS + cuDNN 9, from pip, no system CUDA needed)
+nvidia-cublas-cu12
+nvidia-cudnn-cu12==9.*
+numpy
+pillow
+opencv-python-headless
+# yt-dlp and ffmpeg/ffprobe come from PATH (WinGet). Earshot is its own uv tool (earshot.exe); it is never imported here.

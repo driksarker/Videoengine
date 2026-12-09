@@ -1,0 +1,1 @@
+# One name or term per line: brand names, people, products. Whisper uses them as spelling hints.

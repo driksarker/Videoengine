@@ -1,0 +1,27 @@
+# environments and caches
+.venv/
+node_modules/
+__pycache__/
+_runtime/.cache/
+_runtime/remotion/out/
+# client work stays on this PC: names, footage, transcripts, plans, stills, renders
+clients/*
+!clients/CONTEXT.md
+# reference videos, their frames and transcripts
+preset-making/runs/
+# preset packs: the parts made from other creators' videos stay local
+presets/*/Breakdowns/
+presets/*/Inspiration Guide/
+presets/*/Lookbook/
+# example images taken from CUTORA (someone else's material)
+preset-making/stages/02_visual-dna/references/examples/
+preset-making/stages/05_preset/references/examples/
+stages/05_prep/references/thirds-reference.png
+# music files (each track's record and licence are tracked)
+_shared/music/**/*.mp3
+_shared/music/**/*.wav
+_shared/music/**/*.flac
+# third-party session tooling
+.trail/
+.claude/settings.local.json
+.claude/settings.json

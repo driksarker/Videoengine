@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- This page talks only to the local server that serves it (vp plan open). Nothing is loaded from the internet. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Edit plan</title>
+<style>
+  :root {
+    --ground: #e4e4e8; --card: #ffffff; --panel: #f1f1f4; --ink: #111114; --soft: #5d5d66; --faint: #8b8b95;
+    --line: #e2e2e7; --blue: #1f7fe0; --blue-soft: #a8d1f7; --grey: #d9d9de; --pick: #e8f2fd; --green: #18a058;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --serif: Georgia, "Times New Roman", Times, serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.45 var(--sans); }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 24px 20px 80px; }
+  .card { background: var(--card); border-radius: 14px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); }
+  button { font: inherit; cursor: pointer; }
+
+  /* header */
+  .head { padding: 26px 28px 22px; margin-bottom: 20px; }
+  h1 { margin: 0 0 10px; font-size: 40px; line-height: 1.05; font-weight: 800; letter-spacing: -.02em; }
+  h1 em { font-family: var(--serif); font-weight: 400; font-style: italic; color: var(--blue); letter-spacing: 0; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12.5px; color: var(--soft); }
+  .meta b { color: var(--ink); font-weight: 600; margin-right: 4px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 22px; }
+  .pill { font-size: 12px; padding: 6px 12px; border-radius: 8px; background: var(--pick); color: var(--blue); }
+  .pill.saving { color: var(--soft); background: var(--panel); }
+  .pill.error { color: #b3261e; background: #fde8e6; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .btn:hover { border-color: #c9c9d1; }
+  .progress { font-size: 12.5px; color: var(--soft); }
+  .timeline { display: flex; gap: 3px; height: 30px; }
+  .seg { min-width: 18px; border-radius: 4px; display: grid; place-items: center; font-size: 11px; font-weight: 600; color: #fff; border: 0; position: relative; padding: 0; }
+  .seg.aroll { background: var(--grey); color: var(--ink); }
+  .seg.overlay { background: var(--blue-soft); color: var(--ink); }
+  .seg.cutaway { background: var(--blue); }
+  .seg.done::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 1.5px #fff; }
+  .ticks { position: relative; height: 16px; font-size: 10.5px; color: var(--faint); margin-top: 6px; }
+  .ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .ticks span:first-child { transform: none; } .ticks span:last-child { transform: translateX(-100%); }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 11.5px; color: var(--soft); margin-top: 10px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+
+  /* look + notes */
+  .section { padding: 22px 28px; margin-bottom: 20px; }
+  .section h2, .cut-title { margin: 0 0 4px; font-size: 18px; }
+  .section p.sub { margin: 0 0 14px; color: var(--soft); font-size: 12.5px; }
+  .cut-title { margin: 28px 4px 4px; font-size: 22px; }
+  .cut-sub { margin: 0 4px 14px; color: var(--soft); font-size: 12.5px; }
+  .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .choice { text-align: left; border: 1.5px solid var(--line); background: #fff; border-radius: 10px; padding: 12px; color: var(--ink); }
+  .choice.on { border-color: var(--blue); background: var(--pick); }
+  .choice .name { font-weight: 600; margin-bottom: 8px; }
+  .swatches { display: flex; gap: 6px; }
+  .sw { flex: 1; min-width: 0; }
+  .sw div { height: 34px; border-radius: 6px; border: 1px solid rgba(0,0,0,.08); }
+  .sw small { display: block; font-size: 10.5px; color: var(--soft); margin-top: 4px; line-height: 1.2; }
+  .why { font-size: 11.5px; color: var(--soft); margin-top: 8px; }
+  .fontsample { font-size: 24px; line-height: 1.15; }
+  .fontnames { font-size: 11.5px; margin-top: 8px; color: var(--soft); }
+  .fontnote { font-size: 10.5px; margin-top: 4px; color: #a15c00; }
+
+  /* beats */
+  .beat { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); overflow: hidden; margin-bottom: 20px; scroll-margin-top: 16px; }
+  .left { padding: 22px 24px; }
+  .right { background: var(--panel); padding: 22px 24px; display: grid; grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1fr); gap: 18px; align-items: start; }
+  .beathead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 12px; }
+  .beathead h3 { margin: 0; font-size: 19px; }
+  .beathead .time { font-size: 12.5px; color: var(--soft); }
+  .kindchip { margin-left: auto; font-size: 11px; padding: 3px 8px; border-radius: 6px; }
+  .kindchip.aroll { background: var(--panel); color: var(--soft); }
+  .kindchip.overlay { background: var(--pick); color: var(--blue); }
+  .kindchip.cutaway { background: var(--blue); color: #fff; }
+  .ask { display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+  textarea { width: 100%; min-height: 72px; resize: vertical; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font: 13.5px/1.45 var(--sans); color: var(--ink); background: #fff; }
+  textarea:focus { outline: 2px solid var(--blue-soft); border-color: var(--blue); }
+  .drop { margin-top: 8px; border: 1.5px dashed var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: var(--faint); }
+  .drop.active { border-color: var(--blue-soft); }
+  .drop.over { border-color: var(--blue); background: var(--pick); }
+  .drop .hint { flex: 1; min-width: 160px; }
+  .drop label { color: var(--blue); font-weight: 600; cursor: pointer; }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .thumb { position: relative; }
+  .thumb img { height: 64px; border-radius: 6px; display: block; border: 1px solid var(--line); }
+  .thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--ink); color: #fff; font-size: 11px; line-height: 18px; padding: 0; }
+  .opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+  .opt { border: 1.5px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+  .opt.used { border-color: var(--blue); background: var(--pick); }
+  .opt .top { display: flex; gap: 10px; }
+  .opt .still { width: 72px; flex: none; border-radius: 6px; background: #1a1a1e; overflow: hidden; display: block; align-self: flex-start; }
+  .opt .still img, .opt .still video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .opt .t { font-weight: 700; font-size: 12.5px; line-height: 1.25; margin-bottom: 3px; }
+  .opt .sec { font-size: 11px; color: var(--blue); margin-bottom: 5px; line-height: 1.3; }
+  .opt .d { font-size: 11.5px; color: var(--ink); line-height: 1.35; }
+  .opt .ref { font-size: 10.5px; color: var(--faint); margin-top: 4px; }
+  .opt .acts { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+  .mypick { font-size: 11px; font-weight: 600; color: var(--blue); border: 1px solid var(--blue); border-radius: 999px; padding: 3px 10px; }
+  .use { font-size: 11px; font-weight: 600; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 3px 12px; color: var(--ink); }
+  .use:hover { border-color: var(--blue); }
+  .script p { margin: 0 0 8px; font-size: 15.5px; line-height: 1.4; }
+  .script small { display: block; font-size: 10.5px; color: var(--faint); }
+  .player video { width: 100%; border-radius: 10px; background: #000; display: block; object-fit: cover; }
+  .seen { font-size: 11.5px; color: var(--soft); line-height: 1.45; }
+  .seen .cam { color: var(--blue); margin-top: 8px; }
+
+  @media (max-width: 1000px) {
+    .beat { grid-template-columns: 1fr; }
+    .right { grid-template-columns: minmax(0, 1fr) 130px; }
+    .right .seen { grid-column: 1 / -1; }
+  }
+  @media (max-width: 640px) {
+    h1 { font-size: 30px; }
+    .opts { grid-template-columns: 1fr; }
+    .right { grid-template-columns: 1fr; }
+    .player { max-width: 200px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><p style="color:#5d5d66">Loading the plan…</p></div>
+<script>
+// The planning page. It reads page.json (what the agent offers) and answers.json (what the person has
+// planned so far) from the local server, and sends every change back to it. Only the person fills it in.
+const $ = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+  return el;
+};
+const stamp = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+const SAVED = "Saved. The plan saves as you type";
+const UPLOADS = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+let page, ans, activeBeat = "general", saveTimer = null, dirty = false;
+
+function setStatus(kind, text) {
+  const el = document.getElementById("status");
+  if (!el) return;
+  el.className = "pill " + kind;
+  el.textContent = text;
+}
+
+async function flush() {
+  clearTimeout(saveTimer);
+  try {
+    const r = await fetch("/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ans) });
+    if (!r.ok) throw new Error(r.status);
+    dirty = false;
+    setStatus("", SAVED);
+    return true;
+  } catch (e) {
+    setStatus("error", "Not saved: the planning page's server has stopped. Ask for the plan to be opened again; keep this tab open.");
+    saveTimer = setTimeout(async () => { if (dirty && await flush()) refreshProgress(); }, 3000);   // try again until it is back
+    return false;
+  }
+}
+
+function save() {
+  dirty = true;
+  clearTimeout(saveTimer);
+  setStatus("saving", "Saving…");
+  saveTimer = setTimeout(async () => { await flush(); refreshProgress(); }, 450);
+}
+
+// A tab closed in the middle of a sentence still saves its last words.
+window.addEventListener("pagehide", () => {
+  if (dirty) navigator.sendBeacon("/save", new Blob([JSON.stringify(ans)], { type: "application/json" }));
+});
+
+function beatAns(id) {
+  ans.beats ??= {};
+  const a = (ans.beats[id] ??= { plan: "", used: "", images: [] });
+  a.images ??= [];
+  return a;
+}
+
+function refreshProgress() {
+  const done = page.beats.filter((b) => (beatAns(b.id).plan || "").trim()).length;
+  const look = ans.look || {};
+  const el = document.getElementById("progress");
+  if (el) el.textContent = `${done} of ${page.beats.length} beats planned · palette ${look.palette ? "picked" : "not picked"} · fonts ${look.font ? "picked" : "not picked"}`;
+  document.querySelectorAll(".seg").forEach((s) => s.classList.toggle("done", !!(beatAns(s.dataset.id).plan || "").trim()));
+}
+
+// ---------- images ----------
+
+async function asUploadable(file) {
+  if (UPLOADS.includes(file.type)) return file;
+  try {   // another picture type (BMP, a screenshot tool's own format): redraw it as PNG
+    const bmp = await createImageBitmap(file);
+    const canvas = Object.assign(document.createElement("canvas"), { width: bmp.width, height: bmp.height });
+    canvas.getContext("2d").drawImage(bmp, 0, 0);
+    return await new Promise((done) => canvas.toBlob(done, "image/png"));
+  } catch (e) { return null; }
+}
+
+async function upload(file, who) {
+  if (!file || !file.type.startsWith("image/")) return;
+  const body = await asUploadable(file);
+  if (!body) { setStatus("error", "That picture could not be read. Use PNG, JPEG, WebP or GIF."); return; }
+  let r;
+  try {
+    r = await fetch(`/image?beat=${encodeURIComponent(who)}`, { method: "POST", headers: { "Content-Type": body.type }, body });
+  } catch (e) { r = null; }
+  if (!r || !r.ok) { setStatus("error", "That picture could not be saved."); return; }
+  const { path } = await r.json();
+  imagesOf(who).push(path);
+  renderThumbs(who);
+  save();
+}
+
+function imagesOf(who) { return who === "general" ? (ans.general_images ??= []) : beatAns(who).images; }
+
+function renderThumbs(who) {
+  const box = document.querySelector(`[data-thumbs="${who}"]`);
+  if (!box) return;
+  box.replaceChildren(...imagesOf(who).map((p) => $("div", { class: "thumb" },
+    $("a", { href: p, target: "_blank", rel: "noopener" }, $("img", { src: p, alt: "reference image" })),
+    $("button", { title: "Remove this image", "aria-label": "Remove this image", onclick: async () => {
+      try { await fetch("/image-delete", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: p }) }); } catch (e) { /* save() reports it */ }
+      const list = imagesOf(who);
+      list.splice(list.indexOf(p), 1);
+      renderThumbs(who);
+      save();
+    } }, "×"))));
+}
+
+function dropZone(who) {
+  const input = $("input", { type: "file", accept: "image/*", multiple: true,
+    onchange: (e) => { [...e.target.files].forEach((f) => upload(f, who)); e.target.value = ""; } });
+  const zone = $("div", { class: "drop", "data-zone": who },
+    $("div", { class: "hint" }, "Paste (Ctrl+V) or drop reference images here, or ", $("label", {}, "choose files", input)),
+    $("div", { class: "thumbs", "data-thumbs": who }));
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("over"); [...e.dataTransfer.files].forEach((f) => upload(f, who)); });
+  return zone;
+}
+
+// A pasted image goes to the beat the pointer is over (or the box being typed in).
+function setActive(who) {
+  activeBeat = String(who);
+  document.querySelectorAll(".drop").forEach((z) => z.classList.toggle("active", z.dataset.zone === activeBeat));
+}
+
+const grow = (ta) => { ta.style.height = "auto"; ta.style.height = `${Math.max(72, ta.scrollHeight + 2)}px`; };
+document.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") grow(e.target); });
+
+document.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
+  if (!files.length) return;
+  e.preventDefault();
+  files.forEach((f) => upload(f, activeBeat));
+});
+window.addEventListener("dragover", (e) => e.preventDefault());   // a file dropped beside a box must not replace the page
+window.addEventListener("drop", (e) => e.preventDefault());
+
+// ---------- the page ----------
+
+function header() {
+  const total = page.length || page.beats[page.beats.length - 1].t1;
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => $("span", { style: `left:${f * 100}%` }, `${Math.round(f * total)} s`));
+  return $("div", { class: "card head" },
+    $("h1", {}, page.title || "Untitled", " ", $("em", {}, "edit plan")),
+    $("div", { class: "meta" },
+      $("span", {}, $("b", {}, "Client"), page.client),
+      $("span", {}, $("b", {}, "Project"), page.project),
+      $("span", {}, $("b", {}, "Clip"), `${page.length} s · ${page.beats.length} beats`),
+      page.source && $("span", {}, $("b", {}, "Source"), page.source),
+      page.preset && $("span", {}, $("b", {}, "Preset"), page.preset)),
+    $("div", { class: "bar" },
+      $("span", { class: "pill", id: "status", role: "status" }, SAVED),
+      $("button", { class: "btn", onclick: copyPlan }, "Copy plan"),
+      $("span", { class: "progress", id: "progress" })),
+    $("div", { class: "label", style: "margin-bottom:8px" }, "Beat timeline, coloured by the suggested kind"),
+    $("div", { class: "timeline" }, page.beats.map((b) => $("button", {
+      class: `seg ${b.kind}`, "data-id": b.id, title: `Beat ${b.n} · ${stamp(b.t0)} to ${stamp(b.t1)} · ${page.kinds[b.kind]}`,
+      style: `flex:${Math.max(b.t1 - b.t0, 0.1).toFixed(2)} 1 0`,
+      onclick: () => document.getElementById(`beat-${b.id}`).scrollIntoView({ behavior: "smooth" }) }, b.n))),
+    $("div", { class: "ticks" }, ticks),
+    $("div", { class: "legend" },
+      $("span", {}, $("i", { style: "background:var(--grey)" }), page.kinds.aroll),
+      $("span", {}, $("i", { style: "background:var(--blue-soft)" }), page.kinds.overlay),
+      $("span", {}, $("i", { style: "background:var(--blue)" }), page.kinds.cutaway),
+      $("span", {}, $("i", { style: "background:var(--green);border-radius:50%" }), "planned by you")));
+}
+
+// Is a font family installed on this PC? Text set in it is a different width than in the stand-in.
+function hasFont(family) {
+  const c = document.createElement("canvas").getContext("2d");
+  const probe = "mmmmmmmmmlliWQ@ 0123456789";
+  return ["monospace", "serif"].some((base) => {
+    c.font = `72px ${base}`;
+    const w = c.measureText(probe).width;
+    c.font = `72px "${family}", ${base}`;
+    return c.measureText(probe).width !== w;
+  });
+}
+
+// One half of a pairing as CSS. A font file the preset ships is loaded from this server; otherwise the
+// family is used if this PC has it, and a system font stands in if not.
+function fontCss(part, alias, onMissing) {
+  const fam = String(part.family || "").replace(/["\\]/g, "");
+  let name = fam;
+  if (part.file) {
+    name = alias;
+    new FontFace(alias, `url("${encodeURI(part.file)}")`).load().then((f) => document.fonts.add(f), () => onMissing(fam));
+  } else if (!hasFont(fam)) onMissing(fam);
+  return `font-family:"${name}", ${/serif|display/i.test(fam) && !/sans/i.test(fam) ? "var(--serif)" : "var(--sans)"};` +
+    `font-weight:${Number(part.weight) || 400};font-style:${part.style === "italic" ? "italic" : "normal"}`;
+}
+
+function look() {
+  ans.look ??= {};
+  const pick = (key, value, group) => {
+    ans.look[key] = ans.look[key] === value ? "" : value;
+    group.querySelectorAll(".choice").forEach((c) => c.classList.toggle("on", c.dataset.v === ans.look[key]));
+    save();
+  };
+  const pals = $("div", { class: "choices" });
+  (page.look.palettes || []).forEach((p) => pals.append($("button", {
+    class: `choice ${ans.look.palette === p.name ? "on" : ""}`, "data-v": p.name, onclick: () => pick("palette", p.name, pals) },
+    $("div", { class: "name" }, p.name),
+    $("div", { class: "swatches" }, (p.swatches || []).map((s) => $("div", { class: "sw" }, $("div", { style: `background:${s.hex}` }), $("small", {}, s.role, $("br"), s.hex)))),
+    p.why && $("div", { class: "why" }, p.why))));
+  const fonts = $("div", { class: "choices" });
+  (page.look.fonts || []).forEach((f, i) => {
+    const missing = new Set();
+    const note = $("div", { class: "fontnote" });
+    const onMissing = (fam) => { missing.add(fam); note.textContent = `Shown in a stand-in font: ${[...missing].join(" and ")} ${missing.size > 1 ? "are" : "is"} not on this PC.`; };
+    const regular = fontCss(f.regular, `plan-font-${i}-regular`, onMissing);
+    const special = fontCss(f.special, `plan-font-${i}-special`, onMissing);
+    // *starred* words of the sample are set in the special font, the rest in the regular one
+    const sample = String(f.sample || "").split("*").map((t, k) => t && $("span", { style: k % 2 ? special : regular }, t));
+    const names = (p) => [p.family, p.weight, p.style].filter(Boolean).join(" ");
+    fonts.append($("button", { class: `choice ${ans.look.font === f.name ? "on" : ""}`, "data-v": f.name, onclick: () => pick("font", f.name, fonts) },
+      $("div", { class: "name" }, f.name),
+      $("div", { class: "fontsample" }, sample),
+      $("div", { class: "fontnames" }, `Regular: ${names(f.regular)} · Special: ${names(f.special)}`),
+      note));
+  });
+  return $("div", { class: "card section" },
+    $("h2", {}, "The look"), $("p", { class: "sub" }, "One palette and one font family for the whole clip. Click to choose; click again to clear."),
+    $("div", { class: "label", style: "margin-bottom:8px" }, "Colour palette"), pals,
+    $("div", { class: "label", style: "margin-bottom:8px" }, "Font family"), fonts);
+}
+
+function general() {
+  const ta = $("textarea", { "aria-label": "Notes for the whole edit", placeholder: "Anything for the whole edit: mood, pacing, what to avoid, links…",
+    oninput: (e) => { ans.notes = e.target.value; save(); }, onfocus: () => setActive("general") });
+  ta.value = ans.notes || "";
+  return $("div", { class: "card section", onmouseenter: () => setActive("general") },
+    $("h2", {}, "Notes for the whole edit"), $("p", { class: "sub" }, "Optional. Images pasted here are general references, not tied to one beat."),
+    ta, dropZone("general"));
+}
+
+function option(b, o, ta) {
+  const a = beatAns(b.id);
+  const ratio = page.format && page.format.width ? `aspect-ratio:${page.format.width} / ${page.format.height}` : "aspect-ratio:9 / 16";
+  const el = $("div", { class: `opt ${a.used === o.id ? "used" : ""}` },
+    $("div", { class: "top" },
+      $("a", { class: "still", style: ratio, href: o.clip || o.still, target: "_blank", rel: "noopener", title: "Open full size" }, o.clip
+        ? $("video", { src: o.clip, poster: o.still || null, muted: true, loop: true, playsinline: true, preload: "none",
+            onmouseenter: (e) => { e.target.muted = true; e.target.play().catch(() => {}); }, onmouseleave: (e) => { e.target.pause(); e.target.currentTime = 0; } })
+        : $("img", { src: o.still, alt: o.name, loading: "lazy" })),
+      $("div", {},
+        $("div", { class: "t" }, `${o.id} · ${o.name}`),
+        $("div", { class: "sec" }, [o.section, page.kinds[o.kind]].filter(Boolean).join(" · ")),
+        $("div", { class: "d" }, o.design),
+        $("div", { class: "ref" }, `Entry ${o.entry}`))),
+    $("div", { class: "acts" },
+      b.pick === o.id && $("span", { class: "mypick", title: "The option the agent would choose. The choice is yours." }, "Agent's pick"),
+      $("button", { class: "use", title: "Put this option in your box, then edit it", onclick: () => {
+        const text = `${o.id} · ${o.name}: ${o.design}`;
+        ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text}` : text;
+        a.plan = ta.value;
+        a.used = o.id;
+        grow(ta);
+        ta.closest(".beat").querySelectorAll(".opt").forEach((x) => x.classList.remove("used"));
+        el.classList.add("used");
+        save();
+        ta.focus();
+      } }, "Use this")));
+  return el;
+}
+
+function beat(b) {
+  const a = beatAns(b.id);
+  const ta = $("textarea", { id: `plan-${b.id}`, placeholder: "Type your plan for this beat, or press Use this on an option below and edit it.",
+    oninput: (e) => {
+      a.plan = e.target.value;
+      if (!a.plan.trim() && a.used) {   // the box was emptied: it no longer starts from an option
+        a.used = "";
+        ta.closest(".beat").querySelectorAll(".opt").forEach((x) => x.classList.remove("used"));
+      }
+      save();
+    }, onfocus: () => setActive(b.id) });
+  ta.value = a.plan || "";
+  const ratio = page.format && page.format.width ? `aspect-ratio:${page.format.width} / ${page.format.height}` : "aspect-ratio:9 / 16";
+  return $("div", { class: "card beat", id: `beat-${b.id}`, onmouseenter: () => setActive(b.id) },
+    $("div", { class: "left" },
+      $("div", { class: "beathead" }, $("h3", {}, `Beat ${b.n}`), $("span", { class: "time" }, `${stamp(b.t0)} to ${stamp(b.t1)}`),
+        $("span", { class: `kindchip ${b.kind}` }, `suggested: ${page.kinds[b.kind]}`)),
+      $("label", { class: "ask", for: `plan-${b.id}` }, "What goes on screen?"),
+      ta, dropZone(b.id),
+      $("div", { class: "label", style: "margin-top:16px" }, "Design options from the Inspiration Guide"),
+      $("div", { class: "opts" }, (b.options || []).map((o) => option(b, o, ta)))),
+    $("div", { class: "right" },
+      $("div", { class: "script" }, $("div", { class: "label", style: "margin-bottom:8px" }, "Script"),
+        b.lines.map((l) => $("p", {}, l.text, $("small", {}, stamp(l.t))))),
+      $("div", { class: "player" }, $("video", { src: b.media, style: ratio, controls: true, preload: "metadata", playsinline: true })),
+      $("div", { class: "seen" }, $("div", { class: "label", style: "margin-bottom:8px" }, "Seen in the references"),
+        b.seen || "Nothing noted.", b.camera && $("div", { class: "cam" }, `Camera: ${b.camera}`))));
+}
+
+async function copyPlan() {
+  if (!(await flush())) return;
+  let text = "";
+  try { text = await (await fetch("plan.md", { cache: "no-store" })).text(); } catch (e) { setStatus("error", "The plan could not be read back."); return; }
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {   // an older browser, or the tab is not focused: the old way
+    const box = Object.assign(document.createElement("textarea"), { value: text });
+    document.body.append(box);
+    box.select();
+    const ok = document.execCommand("copy");
+    box.remove();
+    if (!ok) { setStatus("error", "Could not copy. The plan is in the project's 06_plan/plan.md."); return; }
+  }
+  setStatus("", "Plan copied");
+  setTimeout(() => setStatus("", SAVED), 1800);
+}
+
+(async () => {
+  const app = document.getElementById("app");
+  try {
+    page = await (await fetch("page.json", { cache: "no-store" })).json();
+    ans = (await (await fetch("answers.json", { cache: "no-store" })).json()) || {};
+  } catch (e) {
+    app.replaceChildren($("p", {}, "The plan could not be loaded. Ask for it to be built and opened again."));
+    return;
+  }
+  document.title = `${page.title || "Edit"} · edit plan`;
+  app.replaceChildren(header(), look(), general(),
+    $("h2", { class: "cut-title" }, "The cut"),
+    $("p", { class: "cut-sub" }, "Beat by beat. The boxes on the left are yours: nothing is planned until you write it."),
+    ...page.beats.map(beat));
+  renderThumbs("general");
+  page.beats.forEach((b) => renderThumbs(b.id));
+  refreshProgress();
+  setActive("general");
+  document.querySelectorAll("textarea").forEach(grow);
+})();
+</script>
+</body>
+</html>
