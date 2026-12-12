@@ -19,8 +19,10 @@ SHARED = ROOT / "_shared"
 TEMPLATES = ROOT / "_templates"
 RUNTIME = ROOT / "_runtime"
 
-# Output folders inside a project, in pipeline order. Stages 01-04 write the project record itself.
-PROJECT_STAGES = ["05_prep", "06_plan", "07_captions", "08_storyboard", "09_scenes", "10_sound"]
+# Output folders inside a project, in pipeline order. Stages 01-03 and 06 write the project record instead.
+# 04_hooks runs only on the repurpose route (16:9 in, 9:16 shorts out); its shorts become child projects.
+PROJECT_STAGES = ["04_hooks", "05_prep", "07_plan", "08_captions", "09_storyboard", "10_scenes", "11_sound"]
+ROUTES = {"vertical": ("9x16", "9x16"), "horizontal": ("16x9", "16x9"), "repurpose": ("16x9", "9x16")}
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -155,6 +157,13 @@ def project_dir(client, project):
         return hit[0]
     names = ", ".join(d.name for d in all_) or "none yet"
     stop(f"no project '{project}' for {cdir.name}" + (" (several match; use the dated name)" if hit else "") + f". Projects: {names}.")
+
+
+def raw_clips_dir(pdir):
+    """A project's raw clips. A short spawned by hook fishing uses its parent's clips (`raw_from:` in its record)."""
+    pdir = Path(pdir)
+    fm, _ = read_fm(pdir / "CONTEXT.md")
+    return pdir.parent / "raw-clips" / (fm.get("raw_from") or pdir.name)
 
 
 # ---------- checks (the gates) ----------

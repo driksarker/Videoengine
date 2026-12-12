@@ -23,6 +23,9 @@ presets/<preset>/
   Lookbook/
     lookbook.md
     fonts/P03-montserrat.png ...    textures/P05-paper-grain.png ...
+  Sound Guide/
+    01 Whoosh on a cut-away/
+      excerpt.wav   notes.md
 ```
 
 ## Breakdowns
@@ -132,7 +135,25 @@ It ends there. It does not plan or edit a video.
 
 A table: on-screen event · kind of sound · heard in · note. Frontmatter `status: unfilled` until the table is
 filled from what was actually heard in the references; then `status: filled`. Unfilled is allowed, and the
-file says so plainly, because the sound stage must know it has no guidance.
+file says so plainly, because the sound stage must know it has no guidance. Add one line under the table on the
+music: its feel, tempo range and energy, as `music: <one line>`; the planning page offers it.
+
+## Sound Guide
+
+One folder per kind of sound moment the references share, `NN <moment>` (`01 Whoosh on a cut-away`), numbered in
+the order they first appear. Each holds:
+
+- `excerpt.wav`: the moment as heard in one reference, cut from the sound study (`vp refs sound`). **Listen-only:**
+  it is the reference's own audio, so it never goes into a mix (the mix refuses any file without provenance).
+- `notes.md`, with these bold field lines, each on its own line:
+  - `**Reference:** P04 at 12.30 s`: where the excerpt is from;
+  - `**On screen:**` what happens on screen at that moment (from the breakdown);
+  - `**Earshot:**` the Earshot sound id(s) that come closest, nearest first (from the study's `rank`, checked
+    with `vp sound find`);
+  - `**Seen in:**` the other references with the same moment;
+  - then a line or two on level and timing (on the cut, just before it, under the voice).
+
+An empty Sound Guide is allowed (the check prints a note): the planning page then offers no sound options.
 
 ## CONTEXT.md (the record)
 

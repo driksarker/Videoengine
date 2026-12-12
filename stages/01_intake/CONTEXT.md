@@ -19,6 +19,8 @@ Do NOT load: any client's folder contents, presets, later stages.
 5. A new project: ask its name in a few words, then run `python _tools/vp.py project new "<client>" "<project name>"`.
    It creates `clients/<Client>/<YYYY-MM-DD_project>/` and the matching raw-clips folder.
 6. Continuing a project: run `python _tools/vp.py status "<client>" "<project>"` and go to the stage it names.
+   Every approved stage left a `check.md` saying `pass`, so the status names the first stage not approved yet:
+   nothing approved is done twice. A short made by hook fishing is listed as its own project.
 
 ## Outputs
 - `clients/<Client>/CONTEXT.md` (a new client's record)

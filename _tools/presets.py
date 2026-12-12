@@ -1,13 +1,14 @@
 """Presets: the shelf, the pack of one preset, its checks, and the helpers that build the pack.
 
-    vp preset list                                    ready presets, one line each
+    vp preset list [--format 9x16|16x9]               ready presets, one line each (stage 06: the project's format)
     vp preset set "<client>" "<project>" <name>       record the preset a project is edited with
-    vp preset new "<name>"                            start a preset: a run folder and a draft pack
+    vp preset new "<name>" [--format 9x16|16x9]       start a preset: a run folder and a draft pack (16x9: unfinished, U1)
     vp preset status <name>                           which stage is next; rewrites progress.md
     vp preset pass <name> <01|02> [--note "..."]      record the person's confirmation of stage 01 or 02
     vp preset check <name> [--breakdowns|--studies]   lint the pack (or one part); writes check.md
     vp preset register <name>                         only when the check passes: status ready, in the menu
     vp board tiles <name>                             cut the board exports into readable tiles
+    vp board match <name>                             find each screenshot on the board and its source frame
     vp breakdown init <name> Pxx [--force]            a reference's word-by-word table, last column empty
     vp guide add <name> --ref P03 --from 14.2 --to 15.6 --key 15.1 --section "02 Body Text Design" --name "..."
     vp guide index <name>                             regenerate Inspiration Guide/_index.md
@@ -30,6 +31,9 @@ COLS = ["#", "WORD", "START", "FRAME", "SCENE", "WHAT IS ON SCREEN"]
 STUDIES = ["design", "animation-logic", "animation-vs-script"]
 STAGES = ["01_references", "02_visual-dna", "03_breakdowns", "04_studies", "05_preset"]
 ACROSS = "Across the references"
+FORMATS = ("9x16", "16x9")
+U1 = ("16:9 presets are unfinished (U1 in _shared/open-items.md): there are none yet and making one is not planned yet. "
+      "Tell the person, read them U1's suggestion, and stop here; the 16:9 route goes no further until U1 is planned.")
 MIN_RULES = 5
 TILE, OVERLAP = 1400, 140
 IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -90,12 +94,21 @@ def secs(t):
 
 # ---------- preset: new, list, set ----------
 
+def pack_format(fm):
+    """A pack's format; packs made before formats were split are 9:16."""
+    return fm.get("format") or "9x16"
+
+
 def cmd_new(a):
+    if a.format not in FORMATS:
+        ws.stop(f"no format '{a.format}'. Formats: {', '.join(FORMATS)}.")
+    if a.format == "16x9":
+        ws.stop(U1)
     name = refs.preset_name(a.name)
     run, pack = ws.RUNS / name, ws.PRESETS / name
     if (run / "refs.json").is_file() and (pack / "CONTEXT.md").is_file():
         ws.stop(f"preset '{name}' is already started. See where it stands: python _tools/vp.py preset status {name}")
-    values = {"preset": name, "title": a.name.strip(), "date": ws.today()}
+    values = {"preset": name, "title": a.name.strip(), "date": ws.today(), "format": a.format}
     if not (run / "refs.json").is_file():
         ws.stamp("preset-run", run, values)
     if not (pack / "CONTEXT.md").is_file():
@@ -103,7 +116,7 @@ def cmd_new(a):
     write_guide_index(name)
     reindex()
     write_progress(name)
-    print(f"new preset: {name} (draft)")
+    print(f"new preset: {name} (draft, {a.format})")
     print(f"working folder: {ws.rel(run)}/")
     print(f"pack: {ws.rel(pack)}/")
     if name != a.name.strip():
@@ -114,11 +127,15 @@ def cmd_list(a):
     ready, drafts = [], []
     for d in all_presets():
         fm, _ = ws.read_fm(d / "CONTEXT.md")
+        if a.format and pack_format(fm) != a.format:
+            continue
         (ready if fm.get("status") == "ready" else drafts).append((d.name, fm))
     for name, fm in ready:
-        print(f"{name} · {fm.get('description') or 'no description'} · {fm.get('references') or '?'} references")
-    if not ready:
-        print("No ready preset yet. The only way on is to create one: preset-making/CONTEXT.md")
+        print(f"{name} · {pack_format(fm)} · {fm.get('description') or 'no description'} · {fm.get('references') or '?'} references")
+    if not ready and a.format == "16x9":
+        print(U1)
+    elif not ready:
+        print(f"No ready {a.format or ''} preset yet. The only way on is to create one: preset-making/CONTEXT.md")
     if drafts:
         print(f"({len(drafts)} not ready, so not offered: {', '.join(n for n, _ in drafts)})")
 
@@ -131,6 +148,11 @@ def cmd_set(a):
     if fm.get("status") != "ready":
         ws.stop(f"preset '{name}' is '{fm.get('status') or 'unknown'}', not ready. Finish it first: "
                 f"python _tools/vp.py preset status {name}")
+    rec, _ = ws.read_fm(pdir / "CONTEXT.md")
+    if pack_format(fm) != rec.get("format"):
+        ws.stop(f"preset '{name}' is a {pack_format(fm)} preset and {pdir.name} is edited in {rec.get('format') or 'no format yet'}. "
+                f"Offer only: python _tools/vp.py preset list --format {rec.get('format')}")
+    ws.require_pass(pdir, "05_prep")   # the person has seen the raw clip before the look is chosen
     ws.write_fm(pdir / "CONTEXT.md", {"preset": name})
     nxt = intake.refresh(pdir)
     print(f"preset: {name}  ({pdir.parent.name} / {pdir.name}; next = {nxt})")
@@ -331,6 +353,105 @@ def cmd_tiles(a):
         print(f"{f.name}: {w}x{h} -> {len(xs) * len(ys)} tile(s) + overview")
     (run / "board" / "tiles.md").write_text("\n".join(L), encoding="utf-8", newline="\n")
     print(f"list: {ws.rel(run / 'board' / 'tiles.md')}")
+
+
+# ---------- board match: the agent sorts the board ----------
+
+def dhash(gray, size=16):
+    """A difference hash: size*size bits, stable under scaling and small crops."""
+    import cv2
+    small = cv2.resize(gray, (size + 1, size), interpolation=cv2.INTER_AREA)
+    return (small[:, 1:] > small[:, :-1]).flatten()
+
+
+def board_regions(img):
+    """Rectangles on a board export that hold a picture: everything that differs from the board's background,
+    closed into blocks. Returns [(x, y, w, h)] in reading order (rows, then left to right)."""
+    import cv2
+    import numpy as np
+    h, w = img.shape[:2]
+    edge = np.concatenate([img[0], img[-1], img[:, 0], img[:, -1]]).reshape(-1, 3) // 8
+    vals, counts = np.unique(edge, axis=0, return_counts=True)
+    bg = vals[counts.argmax()].astype(int) * 8 + 4
+    mask = (np.abs(img.astype(int) - bg).max(axis=2) > 18).astype(np.uint8) * 255
+    k = max(5, round(min(w, h) / 300))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    found, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    rects = [cv2.boundingRect(c) for c in found]
+    big = max(80, round(min(w, h) / 40))
+    rects = [r for r in rects if r[2] >= big and r[3] >= big]
+    rows = sorted(rects, key=lambda r: r[1])
+    out, line = [], []
+    for r in rows:   # group into rows by vertical overlap, then left to right
+        if line and r[1] > max(q[1] + q[3] * 0.5 for q in line):
+            out += sorted(line, key=lambda q: q[0])
+            line = []
+        line.append(r)
+    return out + sorted(line, key=lambda q: q[0])
+
+
+def cmd_board_match(a):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    name = refs.preset_name(a.name)
+    run = refs.run_dir(name)
+    files = board_files(run)
+    if not files:
+        ws.stop(f"no board export in {ws.rel(run / 'board')}/. Ask the person for a PNG of the board (2x), dropped there.")
+    pool = [f for d in ("frames", "frames-more") for f in sorted((run / d).rglob("*"))
+            if f.is_file() and f.suffix.lower() in IMAGES]
+    if not pool:
+        ws.stop(f"no frames in {ws.rel(run / 'frames')}/ to match against. Stage 01 dumps them (`vp frames dump {name} --all`).")
+    print(f"hashing {len(pool)} reference frame(s)...")
+    hashes = []
+    for f in pool:
+        g = cv2.imdecode(np.fromfile(str(f), np.uint8), cv2.IMREAD_GRAYSCALE)
+        if g is not None:
+            hashes.append((f, dhash(g)))
+    H = np.array([h for _, h in hashes])
+    crops = run / "board" / "crops"
+    crops.mkdir(exist_ok=True)
+    for old in crops.iterdir():
+        if old.is_file():
+            old.unlink()
+    rows, k, unmatched = [], 0, 0
+    for f in files:
+        img = np.array(Image.open(f).convert("RGB"))[:, :, ::-1].copy()
+        regions = board_regions(img)
+        print(f"{f.name}: {len(regions)} picture(s) found on the board")
+        for x, y, w, h in regions:
+            k += 1
+            bid = f"B{k:03d}"
+            crop = img[y:y + h, x:x + w]
+            cv2.imencode(".png", crop)[1].tofile(str(crops / f"{bid}.png"))
+            d = (H != dhash(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY))).sum(axis=1)
+            order = np.argsort(d)
+            j = int(order[0])
+            close = [hashes[int(i)][0].relative_to(run).as_posix() for i in order[1:4] if d[int(i)] - d[j] < 4]
+            src = hashes[j][0] if d[j] <= 40 else None
+            unmatched += src is None
+            rows.append({"id": bid, "board": f.name, "box": [x, y, w, h], "crop": f"board/crops/{bid}.png",
+                         "source": src.relative_to(run).as_posix() if src else None,
+                         "ref": src.relative_to(run).parts[1] if src else None, "distance": int(d[j]),
+                         "guess": None if src or d[j] > 64 else hashes[j][0].relative_to(run).as_posix(),
+                         "also_close": close if src else []})
+    ws.write_json(run / "board" / "match.json", rows)
+    L = [f"# Board match: {name}", "",
+         "Generated by `vp board match`. Each picture found on the board, its crop, and the reference frame it most "
+         "likely is (a difference hash over 256 points: 0 is the same picture; up to 40 is a match, up to 64 a "
+         "guess). Read the **source** frame, not the crop: it is the full-resolution original.", "",
+         "| Id | Board | Box (x, y, w, h) | Source frame | Ref | Distance | Check |", "|---|---|---|---|---|---|---|"]
+    for r in rows:
+        src = (f"`{r['source']}`" if r["source"] else
+               f"no match (nearest `{r['guess']}`): read the crop" if r["guess"] else "no match: read the crop")
+        chk = ("as close: " + ", ".join(f"`{c}`" for c in r["also_close"])) if r["also_close"] else ""
+        L.append(f"| {r['id']} | {r['board']} | {', '.join(map(str, r['box']))} | {src} | {r['ref'] or '-'} | "
+                 f"{r['distance']} | {chk} |")
+    (run / "board" / "match.md").write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")
+    print(f"{len(rows)} picture(s): {len(rows) - unmatched} matched to a reference frame, {unmatched} not "
+          f"-> {ws.rel(run / 'board' / 'match.md')}")
 
 
 # ---------- breakdown ----------
@@ -683,7 +804,34 @@ def lint_record(preset, problems):
         problems.append("CONTEXT.md: frontmatter description is empty (one line on the look: it is what the preset menu shows)")
     if fm.get("status") not in ("draft", "ready"):
         problems.append("CONTEXT.md: frontmatter status must be draft or ready")
+    if fm.get("format") and fm["format"] not in FORMATS:
+        problems.append(f"CONTEXT.md: frontmatter format must be one of {', '.join(FORMATS)}")
     return fm
+
+
+def lint_sound_guide(preset, problems, notes):
+    """Sound Guide/NN <moment>/: excerpt.wav (listen-only, from a reference) and notes.md naming the Earshot sound."""
+    root = pack_dir(preset) / "Sound Guide"
+    entries = sorted(d for d in root.iterdir() if d.is_dir()) if root.is_dir() else []
+    if not entries:
+        notes.append("Sound Guide is empty: the sound study (`vp refs sound`) has not been turned into entries, so the "
+                     "planning page offers no sound options from this preset.")
+        return 0
+    for d in entries:
+        where = f"Sound Guide/{d.name}"
+        if not SECTION.match(d.name):
+            problems.append(f"{where}: folder name must be 'NN <moment>'")
+        if not (d / "excerpt.wav").is_file():
+            problems.append(f"{where}: excerpt.wav is missing (the reference's own sound, listen-only)")
+        n = d / "notes.md"
+        if not n.is_file():
+            problems.append(f"{where}: notes.md is missing")
+            continue
+        body = n.read_text(encoding="utf-8")
+        for f in ("Reference", "Earshot"):
+            if not re.search(rf"^\*\*{f}:\*\*\s*\S", body, re.M):
+                problems.append(f"{where}/notes.md: the **{f}:** line is empty")
+    return len(entries)
 
 
 def lint_leftovers(preset, problems):
@@ -752,6 +900,7 @@ def lint_pack(preset):
     n_pal, n_fonts = lint_lookbook(preset, problems)
     n_rules = lint_rulebook(preset, problems)
     lint_skill(preset, problems)
+    n_sounds = lint_sound_guide(preset, problems, notes)
     pack = pack_dir(preset)
     if not (pack / "sound.md").is_file():
         problems.append("sound.md: missing")
@@ -760,7 +909,7 @@ def lint_pack(preset):
     lint_leftovers(preset, problems)
     lint_links(preset, problems)
     summary = (f"{n_refs} references, {n_entries} guide entries in {n_secs} sections, {n_pal} palettes, {n_fonts} fonts, "
-               f"{n_rules} rules.")
+               f"{n_rules} rules, {n_sounds} sound guide entries.")
     return problems, notes, summary, n_refs
 
 
@@ -804,9 +953,10 @@ def cmd_register(a):
 def main(group, argv):
     ap = argparse.ArgumentParser(prog=f"vp {group}", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    argv = refs.flags_first(argv, {"--note", "--ref", "--from", "--to", "--key", "--section", "--name"})
+    argv = refs.flags_first(argv, {"--note", "--ref", "--from", "--to", "--key", "--section", "--name", "--format"})
     if group == "preset":
-        sub.add_parser("list")
+        p = sub.add_parser("list")
+        p.add_argument("--format", choices=FORMATS)
         p = sub.add_parser("set")
         p.add_argument("client")
         p.add_argument("project")
@@ -814,6 +964,8 @@ def main(group, argv):
         for cmd in ("new", "status", "register"):
             p = sub.add_parser(cmd)
             p.add_argument("name")
+            if cmd == "new":
+                p.add_argument("--format", default="9x16")
         p = sub.add_parser("pass")
         p.add_argument("name")
         p.add_argument("stage")
@@ -826,9 +978,11 @@ def main(group, argv):
         return {"list": cmd_list, "set": cmd_set, "new": cmd_new, "status": cmd_status, "pass": cmd_pass,
                 "check": cmd_check, "register": cmd_register}[a.cmd](a)
     if group == "board":
-        p = sub.add_parser("tiles")
-        p.add_argument("name")
-        return cmd_tiles(ap.parse_args(argv))
+        for cmd in ("tiles", "match"):
+            p = sub.add_parser(cmd)
+            p.add_argument("name")
+        a = ap.parse_args(argv)
+        return {"tiles": cmd_tiles, "match": cmd_board_match}[a.cmd](a)
     if group == "breakdown":
         p = sub.add_parser("init")
         p.add_argument("name")

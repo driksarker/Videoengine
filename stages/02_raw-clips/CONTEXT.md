@@ -16,7 +16,7 @@ Do NOT load: the clips themselves, other projects' clips, presets.
    Given as paths: run `python _tools/vp.py clips add "<client>" "<project>" "<path>" ["<path>" ...]`.
    Clips are copied; the originals stay where they are. The command stops if the disk is too full.
 3. Show the person the table from `clips.md` (file, length, size, fps, notes such as "horizontal" or
-   "variable frame rate"). Say which clips are longer than 60 seconds: stage 05 will cut those down.
+   "variable frame rate"). Say whether they look 9:16 or 16:9 ("horizontal"): stage 03 asks next.
 4. More clips later: run the same command again; the index is rebuilt.
 
 ## Outputs
@@ -25,4 +25,4 @@ Do NOT load: the clips themselves, other projects' clips, presets.
 
 ## Check
 The person: they confirm the list in `clips.md` is complete and these are the right files. Then go to
-[03_format](../03_format/CONTEXT.md).
+[03_route](../03_route/CONTEXT.md).

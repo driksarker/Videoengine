@@ -27,7 +27,8 @@ one Pxx at a time, another preset.
 3. Lookbook: a palette for every Pxx, each font with a sample crop, the textures
    (`vp frames pick`, `vp frames palette`, `vp frames crop`).
 4. The rule book, then the editing logic in `SKILL.md`, the `description:` line of the pack's `CONTEXT.md`,
-   and `sound.md`.
+   `sound.md` and the `Sound Guide` (from the sound study, one reference's `sound/sound.md` at a time; shape in
+   `references/pack-shape.md`).
 5. Run `python _tools/vp.py preset check <preset>`. Fix what it lists and run it again until it passes.
 6. Tell the person the pack is ready to look at: `presets/<preset>/`, starting with `SKILL.md`, then
    `rulebook.md`, the `Inspiration Guide` folders and `Lookbook/lookbook.md`. Change what they ask for; run
@@ -38,7 +39,8 @@ one Pxx at a time, another preset.
 - `presets/<preset>/Inspiration Guide/NN <Section>/Pxx-Ayy <name>/` (`still.png`, `strip.jpg`, `notes.md`) and
   `Inspiration Guide/_index.md` (generated)
 - `presets/<preset>/Lookbook/lookbook.md` and its sample crops
-- `presets/<preset>/rulebook.md`, `SKILL.md`, `sound.md`, `CONTEXT.md` (`status: ready`), `check.md`
+- `presets/<preset>/rulebook.md`, `SKILL.md`, `sound.md`, `CONTEXT.md` (`status: ready`, `format`), `check.md`
+- `presets/<preset>/Sound Guide/NN <moment>/` (`excerpt.wav`, listen-only; `notes.md`)
 - `presets/_index.md` (generated: the preset menu)
 
 ## Check

@@ -13,6 +13,8 @@ preset-making/runs/
 presets/*/Breakdowns/
 presets/*/Inspiration Guide/
 presets/*/Lookbook/
+presets/*/Sound Guide/**/*.wav
+presets/*/Sound Guide/**/*.mp3
 # example images taken from CUTORA (someone else's material)
 preset-making/stages/02_visual-dna/references/examples/
 preset-making/stages/05_preset/references/examples/

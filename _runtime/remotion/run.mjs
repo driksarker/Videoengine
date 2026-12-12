@@ -17,7 +17,7 @@
 //   tasks       [{ type: "still", composition, props, frame, output, scale?, imageFormat?, jpegQuality? },
 //                { type: "media", composition, props, output, frameRange?: [first, last], scale?, crf?, jpegQuality?,
 //                  x264Preset? }]
-//               Video is always H.264, yuv420p, bt709, with no audio: sound is muxed in by ffmpeg or made in stage 10.
+//               Video is always H.264, yuv420p, bt709, with no audio: sound is muxed in by ffmpeg or made in stage 11.
 //
 // The bundle is reused while nothing it is built from has changed (the project's src/ and public/, the engine's
 // src/lib). On Windows a bundle copies public/, so an unchanged project skips that copy.

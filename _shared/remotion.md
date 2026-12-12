@@ -1,8 +1,8 @@
 # Remotion - the engine every picture goes through
 
-Stages 07, 08 and 09 draw with one shared engine and one small entry per project. This file is what every
+Stages 08, 09 and 10 draw with one shared engine and one small entry per project. This file is what every
 scene and every render follows. How a scene is animated is in
-[stages/09_scenes/references/scenes.md](../stages/09_scenes/references/scenes.md).
+[stages/10_scenes/references/scenes.md](../stages/10_scenes/references/scenes.md).
 
 ## Where things are
 
@@ -27,15 +27,15 @@ no `npx remotion render`, no other tool.
 
 | Command | Makes | Needs |
 |---|---|---|
-| `build init` | `remotion/`, with a starter `edit.json` (format values; the look and the plan per beat from stage 06) | 06 passed |
+| `build init` | `remotion/`, with a starter `edit.json` (format values; the look and the plan per beat from stage 07) | 06 passed |
 | `build words` | prints every word with its index and time | |
-| `build check` | checks `edit.json`, the scenes and `07_captions/assets.md`; prints the beats with their times | |
+| `build check` | checks `edit.json`, the scenes and `08_captions/assets.md`; prints the beats with their times | |
 | `captions split` | first-pass caption pages for beats that have none | beats |
-| `captions sheet` | `07_captions/caption-sheet.png`, `captions-preview.mp4` | |
-| `storyboard build [--beat B03] [--guides]` | `08_storyboard/storyboard/NN-<beat>.png`, `storyboard.png`, `storyboard.md` | 07 passed |
-| `scene ... <beat>` | `09_scenes/review/<beat>.png`, `<beat>_pair.jpg`, `<beat>.mp4` | 08 passed |
-| `render draft` | `09_scenes/draft_vNN.mp4`, `revisions_vNN.md` | 08 passed |
-| `render picture` | `10_sound/picture.mp4`: full size, no audio | 09 passed |
+| `captions sheet` | `08_captions/caption-sheet.png`, `captions-preview.mp4` | |
+| `storyboard build [--beat B03] [--guides]` | `09_storyboard/storyboard/NN-<beat>.png`, `storyboard.png`, `storyboard.md` | 07 passed |
+| `scene ... <beat>` | `10_scenes/review/<beat>.png`, `<beat>_pair.jpg`, `<beat>.mp4` | 08 passed |
+| `render draft` | `10_scenes/draft_vNN.mp4`, `revisions_vNN.md` | 08 passed |
+| `render picture` | `11_sound/picture.mp4`: full size, no audio | 09 passed |
 | `studio` | Remotion Studio on this project (compositions `Edit`, `Beat`, `CaptionSheet`) | |
 
 ## Time comes from words
@@ -77,10 +77,10 @@ export default function B03Photo() {
 2. **Frames only from `useBeat()`**: `f`, `len`, `at(i)`, `after(i)` (the word's end), `key` (the key frame).
 3. **Text stays inside the safe zones** of the format file. `storyboard build --guides` draws them.
 4. **A missing file is an `<Asset>`**: it draws a labelled placeholder the same size until the file is in
-   `public/` and logged in `07_captions/assets.md`. Never a stand-in picture.
+   `public/` and logged in `08_captions/assets.md`. Never a stand-in picture.
 5. **Motion is Remotion's**: `interpolate`, `spring`, `Easing`, driven by the frame. No CSS transitions or
    animations, no timers: they do not render.
-6. **No sound.** Every `OffthreadVideo` is muted. Sound belongs to stage 10.
+6. **No sound.** Every `OffthreadVideo` is muted. Sound belongs to stage 11.
 7. A scene may also export `camera` (where the speaker's camera is on each frame: a punch-in, a slow push),
    and `lead` / `tail` (frames it stays on screen before and after its beat, for an entrance or exit that
    overlaps its neighbour).
@@ -105,7 +105,7 @@ package keeps the same version as `remotion`.
 ## Renders
 
 - Previews (caption clip, scene clips, drafts) are half size with the clip's own voice laid under by ffmpeg.
-  The picture for stage 10 is full size, H.264 crf 16, yuv420p bt709, with no audio.
+  The picture for stage 11 is full size, H.264 crf 16, yuv420p bt709, with no audio.
 - `render picture` refuses while a placeholder is still on screen. A master cannot carry one.
 - On this PC (16 threads) a 15-second video took about a minute as a draft and a minute as the picture. When
   memory is short the engine uses fewer browser tabs by itself and takes longer.

@@ -37,11 +37,11 @@ program, `earshot`, started with a list of arguments. It is never imported into 
 
 The mix builds no samples in code. It reads files and tells ffmpeg where each goes (`adelay`), how loud
 (`volume`), what is summed (`amix`), how the music dips under the voice (`sidechaincompress`) and where the
-ceiling is (`alimiter`). The graph it used is kept in `10_sound/stems/graph.txt`.
+ceiling is (`alimiter`). The graph it used is kept in `11_sound/stems/graph.txt`.
 
 ## Provenance
 
-`10_sound/provenance.json` has one entry per sound file the project may use. A re-render replaces its entry.
+`11_sound/provenance.json` has one entry per sound file the project may use. A re-render replaces its entry.
 
 | Origin | The entry holds |
 |---|---|
@@ -79,21 +79,20 @@ uv tool install --python 3.10 "earshot[mcp] @ git+https://github.com/Leonxlnx/ea
 Installed: version 1.0.0, commit `7a7f7c5c70d4a763a1eca4b3666af7c77e313f97`, bank
 `forge_v2r6+forge04r1+fit1+pluck1` (252 sounds). `earshot doctor` shows the state.
 
-**Making sounds works. Earshot's listening tools are not installed** (`measure`, `timeline`, `critique`,
-`describe`, `rank`, `realness` need the `listen` and `measure` extras). So loudness and peaks come from ffmpeg,
-effect timing is measured from the rendered stem, and nobody but the person has listened to a mix.
-
-Adding the extras was tried on 2026-12-09 and failed: uv could not replace the tool's files while Earshot was
-running as the plugin's server, and it removed the half-updated environment. The install was restored from a
-copy and is as before. To add them, **close every session that uses the Earshot plugin first**, then run:
+**Listening tools: installed on this PC on 2026-12-12** (`listen`, `measure`, `images`, `mcp` extras on; the CLAP
+and AST models cached in `~/.cache/earshot`; torch for CPU). They were added with:
 
 ```
 uv tool install --python 3.10 "earshot[mcp,listen,measure,images] @ git+https://github.com/Leonxlnx/earshot@7a7f7c5c70d4a763a1eca4b3666af7c77e313f97"
 ```
 
-On the failed attempt this took about 3 minutes and added 52 packages (torch is the large one) without
-changing any of the present ones. The first listening command then downloads two models: about 1.1 GB, 2.2 GB
-on disk (Earshot's README). Afterwards `earshot doctor` must show `listen` and
-`measure` on and `earshot mcp --help` must still answer. `vp sound master` picks the tools up by itself and adds
-their results to `qa.md`; that part of the code has not been run yet. To go back, close the sessions again
-and run the first command above with `--force`.
+Close every session that uses the Earshot plugin first: uv cannot replace the tool's files while Earshot runs as
+the plugin's server. The executable is `~/.local/bin/earshot.exe`, which is not on PATH; `vp` finds it there.
+Afterwards `earshot doctor` must show `listen` and `measure` on.
+
+What uses them:
+- `vp refs sound` (preset-making stage 01): `earshot timeline` listens to each reference video and finds its sound
+  moments, their tags, the music's tempo and genre. A moment's 2-second excerpt is cut from the reference's own
+  audio: **listen-only**. It goes into the preset's Sound Guide and onto the planning page beside the Earshot
+  sound that imitates it, and never into a mix: the mix refuses any file without a provenance entry.
+- `vp sound master`: adds `measure`, `timeline` and `critique` results to `qa.md`.

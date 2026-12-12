@@ -6,6 +6,8 @@
     vp refs status <preset>                       the reference table; rewrites refs.md and progress.md
     vp refs title <preset> Pxx "<title>"          name a reference that came in without a title
     vp refs drop <preset> Pxx --why "<reason>"    leave a reference out of the study (its number is kept)
+    vp refs sound <preset> [Pxx ...|--all] [--detail low|normal|high] [--redo]
+                                                  the sound study: every sound moment, with Earshot
 
 Each reference lands in preset-making/runs/<preset>/references/Pxx/ as video.mp4, source.json,
 words.json and transcript.md. Numbers follow the order given and never change: a link that fails
@@ -22,6 +24,9 @@ import ws
 
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi"}
 LOW, HIGH = 10, 20  # how many references the method asks for
+NOT_EFFECTS = {"SPEECH", "VOICE", "VOCAL", "MUSIC"}   # Earshot timeline kinds that are not sound effects
+MERGE_S = 0.15      # timeline events closer than this are one moment (an attack and its tail)
+ON_CUT_S = 0.07     # a moment this close to a picture cut is "on the cut" (two frames at 30 fps)
 
 
 def flags_first(argv, with_value=()):
@@ -388,6 +393,107 @@ def cmd_drop(a):
     report(preset)
 
 
+# ---------- the sound study ----------
+
+def sound_moments(events, cuts, words):
+    """Earshot's timeline events -> sound moments: effects only, exposed above the bed, merged when they are one sound."""
+    keep = sorted((e for e in events if e.get("exposed") and str(e.get("kind", "")).upper() not in NOT_EFFECTS),
+                  key=lambda e: e["t"])
+    moments = []
+    for e in keep:
+        if moments and e["t"] - moments[-1]["events"][-1]["t"] < MERGE_S:
+            moments[-1]["events"].append(e)
+        else:
+            moments.append({"events": [e]})
+    out = []
+    for k, m in enumerate(moments, 1):
+        main_ = max(m["events"], key=lambda e: e.get("z") or 0)
+        t0 = m["events"][0]["t"]
+        end = max(e["t"] + (e.get("length_ms") or 0) / 1000 for e in m["events"])
+        cut = min(cuts, key=lambda c: abs(c - t0), default=None)
+        word = next((w for w in words if w["t0"] - 0.05 <= t0 <= w["t1"] + 0.05), None)
+        out.append({"id": f"E{k:02d}", "t": round(t0, 3), "end": round(end, 3), "kind": main_.get("kind", ""),
+                    "label": main_.get("label", ""), "tags": [x["tag"] for x in main_.get("tags") or []][:3],
+                    "peak_dbfs": main_.get("peak_dbfs"), "above_bed_db": main_.get("prominence_db"),
+                    "on_cut": cut is not None and abs(cut - t0) <= ON_CUT_S,
+                    "cut_at": round(cut, 3) if cut is not None else None, "word": word["w"] if word else None})
+    return out
+
+
+def cmd_sound(a):
+    import sound
+    name = preset_name(a.preset)
+    ids = ok_ids(name) if a.all or not a.refs else [pid_of(r) for r in a.refs]
+    if not ids:
+        ws.stop(f"{name} has no references to study yet (`vp refs add`).")
+    ex = sound.extras()
+    if not ex.get("listen"):
+        ws.stop("Earshot's listening tools are not installed (`earshot doctor`: listen off), so the references cannot be "
+                "studied for sound. Install them as `_shared/sound.md` says (The Earshot install), or make this preset "
+                "without a Sound Guide.")
+    bank_ids, _ = sound.bank()
+    exe = sound.earshot_exe()
+    for pid in ids:
+        get(name, pid)
+        v = video(name, pid)
+        out = ref_dir(name, pid) / "sound"
+        if (out / "sound.json").is_file() and not a.redo:
+            print(f"{pid}: already studied (sound/sound.md); --redo to listen again")
+            continue
+        (out / "excerpts").mkdir(parents=True, exist_ok=True)
+        print(f"{pid}: Earshot is listening ({a.detail} detail; about a minute per 20 s of video on this PC)...")
+        r = ws.run([exe, "timeline", v, "--detail", a.detail, "--json", "--out", out / "timeline.json"], capture=True, check=False)
+        tl = ws.read_json(out / "timeline.json")
+        if r.returncode or not tl:
+            print(f"{pid}: Earshot's timeline failed: {((r.stderr or '').strip().splitlines() or ['no output'])[-1]}")
+            continue
+        words = (ws.read_json(ref_dir(name, pid) / "words.json", {}) or {}).get("words") or []
+        scenes = ws.read_json(ref_dir(name, pid) / "scenes.json", None)
+        cuts = list(tl.get("cuts") or [])
+        if not cuts and isinstance(scenes, list):          # the workspace's own scene cuts, when Earshot found none
+            cuts = [float(s.get("t0", s.get("start", 0))) for s in scenes if isinstance(s, dict)][1:]
+        moments = sound_moments(tl.get("events") or [], cuts, words)
+        dur = float(tl.get("duration") or 0)
+        for m in moments:
+            words_for = " ".join([m["label"]] + m["tags"][:1])
+            near = []
+            for i in sound.find_ids(m["label"]) + sound.find_ids(words_for):
+                ref = i if i in bank_ids else f"make:{i}"
+                if ref not in near:
+                    near.append(ref)
+            m["earshot"] = near[:3]
+            s0, s1 = max(m["t"] - 0.25, 0.0), min(max(m["end"], m["t"] + 0.8) + 0.5, dur or m["t"] + 2.0)
+            m["excerpt"] = f"excerpts/{m['id']}.wav"
+            ws.run([ws.tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{s0:.3f}", "-t", f"{min(s1 - s0, 2.5):.3f}", "-i", v,
+                    "-vn", "-ac", "2", "-ar", "48000", out / m["excerpt"]], capture=True)
+        music = tl.get("music") or {}
+        genres = [g["tag"] for s in tl.get("sections") or [] for g in (s.get("music_genre") or [])[:1]]
+        moods = [g["tag"] for s in tl.get("sections") or [] for g in (s.get("music_mood") or [])[:1]]
+        study = {"ref": pid, "earshot": sound.earshot_version(), "detail": a.detail, "duration": dur,
+                 "loudness_lufs": (tl.get("loudness") or {}).get("integrated_lufs"),
+                 "music": {"tempo": music.get("tempo"), "confidence": music.get("confidence"),
+                           "genres": list(dict.fromkeys(genres)), "moods": list(dict.fromkeys(moods))},
+                 "moments": moments, "excerpts_are": "the reference's own audio: listen-only, never mixed"}
+        ws.write_json(out / "sound.json", study)
+        per10 = len(moments) / max(dur, 0.1) * 10
+        md = [f"# Sound study: {pid}", "",
+              f"Generated by `vp refs sound` with Earshot {study['earshot']} (`timeline --detail {a.detail}`). "
+              f"{dur:.1f} s, {study['loudness_lufs']} LUFS. {len(moments)} sound moment(s), {per10:.1f} per 10 s. "
+              "Tags are Earshot's hints, not certainties. Excerpts are this reference's own audio: **listen-only**, never "
+              "mixed (the mix refuses any file without provenance).", "",
+              f"Music: tempo {music.get('tempo') or '?'} BPM (confidence {music.get('confidence') or '?'}); "
+              f"genre {', '.join(study['music']['genres'][:3]) or '?'}; mood {', '.join(study['music']['moods'][:3]) or '?'}.", "",
+              "| Id | Time | Sound (Earshot's tags) | On screen | On the word | Nearest Earshot sounds | Excerpt |",
+              "|---|---|---|---|---|---|---|"]
+        for m in moments:
+            md.append(f"| {m['id']} | {m['t']:.2f} s | {m['label']} ({m['kind'].lower()}; {', '.join(m['tags'][1:3])}) | "
+                      f"{'on a cut' if m['on_cut'] else '-'} | {m['word'] or '-'} | "
+                      f"{', '.join('`' + x + '`' for x in m['earshot']) or 'none found'} | `{m['excerpt']}` |")
+        md += ["", "Earshot's own summary:", "", "> " + str(tl.get("summary") or "").replace("\n", "\n> ")]
+        (out / "sound.md").write_text("\n".join(md) + "\n", encoding="utf-8", newline="\n")
+        print(f"{pid}: {len(moments)} sound moment(s), tempo {music.get('tempo') or '?'} -> {ws.rel(out / 'sound.md')}")
+
+
 def main(group, argv):
     ap = argparse.ArgumentParser(prog="vp refs", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -408,5 +514,11 @@ def main(group, argv):
     p.add_argument("preset")
     p.add_argument("ref")
     p.add_argument("--why", required=True)
-    a = ap.parse_args(flags_first(argv, {"--cookies-from-browser", "--why"}))
-    return {"add": cmd_add, "status": cmd_status, "title": cmd_title, "drop": cmd_drop}[a.cmd](a)
+    p = sub.add_parser("sound")
+    p.add_argument("preset")
+    p.add_argument("refs", nargs="*")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--detail", choices=["low", "normal", "high"], default="high")
+    p.add_argument("--redo", action="store_true")
+    a = ap.parse_args(flags_first(argv, {"--cookies-from-browser", "--why", "--detail"}))
+    return {"add": cmd_add, "status": cmd_status, "title": cmd_title, "drop": cmd_drop, "sound": cmd_sound}[a.cmd](a)
