@@ -11,11 +11,13 @@ only that module is loaded.
     client   list | add            the clients shelf
     project  list | new            a client's dated project folders
     clips    add | scan            raw clips for a project
-    format   show | set            the project's format
+    format   list | show          the formats, and a project's output format
+    route    detect | set | show   the input aspect, the output, who cuts silences, the target length
+    hooks    words | build | spawn hook fishing: a long 16:9 video into 9:16 shorts (child projects)
     preset   list | set | new | status | pass | check | register
-    refs     add | status | title | drop      a preset's reference videos
+    refs     add | status | title | drop | sound   a preset's reference videos, and their sound study
     frames   dump | grab | strip | pick | palette | crop   frames for Figma and for the study
-    board    tiles                 cut a board export into readable tiles
+    board    tiles | match         cut a board export into tiles; link each tile to its source frame
     breakdown init                 a reference's word-by-word table
     guide    add | index | done    Inspiration Guide entries
     prep     words | accept | cut | frame
@@ -40,7 +42,9 @@ ROOT = HERE.parent
 
 GROUPS = {
     "doctor": "doctor",
-    "status": "intake", "client": "intake", "project": "intake", "clips": "intake", "format": "intake", "check": "intake",
+    "status": "intake", "client": "intake", "project": "intake", "clips": "intake", "format": "intake", "route": "intake",
+    "check": "intake",
+    "hooks": "hooks",
     "preset": "presets", "board": "presets", "breakdown": "presets", "guide": "presets",
     "refs": "refs",
     "frames": "frames",

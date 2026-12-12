@@ -70,9 +70,13 @@ measurably do and tell the person about the difference.
   speaker, when it shows something else, when it goes full-screen, and which words cause it.
 - `description:` in `SKILL.md` and in the pack's `CONTEXT.md`: one line on the look, written from the
   lookbook and the rule book. The preset menu shows the second one.
-- `sound.md`: fill the table only from sound that was actually listened to in the references with the
-  workspace's listening tool, and then set `status: filled`. Otherwise leave it `unfilled`; the check allows
-  that and prints a note.
+- `sound.md`: fill the table only from the sound study (`preset-making/runs/<preset>/references/Pxx/sound/`,
+  made by `vp refs sound` with Earshot's listening tools), and then set `status: filled`. Otherwise leave it
+  `unfilled`; the check allows that and prints a note.
+- `Sound Guide/`: read each reference's `sound/sound.md` one at a time. Group the moments that recur across
+  references (the same kind of sound at the same kind of on-screen event). For each group make one entry: copy
+  the clearest excerpt from `sound/excerpts/` as `excerpt.wav`, and write `notes.md` in the shape
+  `pack-shape.md` gives. A moment heard in only one reference goes in only if the person's board points at it.
 
 ## 6. Check, show, register
 

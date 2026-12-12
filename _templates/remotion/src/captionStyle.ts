@@ -1,4 +1,4 @@
-// How this video's captions look and build. Set in stage 07 from the preset's caption rules and the person's plan;
+// How this video's captions look and build. Set in stage 08 from the preset's caption rules and the person's plan;
 // the caption design sheet shows the result. Colours are names from edit.json's look.palette, never hex values.
 // The fonts are the look's two fonts: regular for every word, special for the words a caption page lists as special.
 import type { CaptionStyle } from "@engine";

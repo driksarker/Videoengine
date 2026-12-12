@@ -1,4 +1,4 @@
-"""Clients, projects, raw clips, format, status and recorded checks (stages 01-03 and the gates).
+"""Clients, projects, raw clips, the route, status and recorded checks (stages 01-03 and the gates).
 
     vp client list
     vp client add "<Client Name>" [--language en]
@@ -6,7 +6,10 @@
     vp project new "<client>" "<project name>" [--date YYYY-MM-DD]
     vp clips add "<client>" "<project>" <file or folder> [...]      copies; originals are never touched
     vp clips scan "<client>" "<project>"                            re-index after files were dropped in by hand
-    vp format list | show "<client>" "<project>" | set "<client>" "<project>" <name>
+    vp format list | show "<client>" "<project>"
+    vp route detect "<client>" "<project>"                          the input aspect, read from the raw clips
+    vp route set "<client>" "<project>" --input 9x16|16x9 --output 9x16|16x9 --silences manual|agent [--target SECONDS]
+    vp route show "<client>" "<project>"
     vp status ["<client>" ["<project>"]]
     vp check pass|fail "<client>" "<project>" <stage> [--note "..."]   the person's verdict, recorded
 """
@@ -34,19 +37,38 @@ def formats():
 
 
 def next_stage(pdir):
-    """What this project needs next, from what exists on disk."""
+    """What this project needs next, from what exists on disk.
+
+    vertical / horizontal: 05_prep, then 06_preset, then 07 to 11.
+    repurpose (16:9 in, 9:16 shorts out): the parent runs 04_hooks and is done once its shorts exist; each short is
+    a child project (`parent:` in its record) that starts at 05_prep on the parent's raw clips.
+    """
     fm, _ = ws.read_fm(pdir / "CONTEXT.md")
-    clips_dir = pdir.parent / "raw-clips" / pdir.name
+    clips_dir = ws.raw_clips_dir(pdir)
     if not any(f.suffix.lower() in VIDEO | AUDIO for f in clips_dir.glob("*")) if clips_dir.is_dir() else True:
         return "02_raw-clips"
-    if not fm.get("format"):
-        return "03_format"
+    if not fm.get("route") or not fm.get("format"):
+        return "03_route"
+    if fm.get("route") == "repurpose" and not fm.get("parent"):
+        return "done" if ws.passed(pdir / "04_hooks") else "04_hooks"
+    if not ws.passed(pdir / "05_prep"):
+        return "05_prep"
     if not fm.get("preset"):
-        return "04_preset"
-    for st in ws.PROJECT_STAGES:
+        return "06_preset"
+    for st in ws.PROJECT_STAGES[2:]:
         if not ws.passed(pdir / st):
             return st
     return "done"
+
+
+def children(pdir):
+    """The shorts spawned from a repurpose project by hook fishing."""
+    out = []
+    for p in ws.projects(pdir.parent):
+        fm, _ = ws.read_fm(p / "CONTEXT.md")
+        if fm.get("parent") == pdir.name:
+            out.append(p)
+    return out
 
 
 def refresh(pdir):
@@ -91,11 +113,12 @@ def cmd_project(a):
         if not ps:
             print(f"{cdir.name} has no projects yet.")
             return
-        print(f"| # | Project ({cdir.name}) | Format | Preset | Next |")
-        print("|---|---|---|---|---|")
+        print(f"| # | Project ({cdir.name}) | Route | Format | Preset | Next |")
+        print("|---|---|---|---|---|---|")
         for i, p in enumerate(ps, 1):
             fm, _ = ws.read_fm(p / "CONTEXT.md")
-            print(f"| {i} | {p.name} | {fm.get('format') or '-'} | {fm.get('preset') or '-'} | {refresh(p)} |")
+            route = (fm.get("route") or "-") + (f" (short of {fm['parent']})" if fm.get("parent") else "")
+            print(f"| {i} | {p.name} | {route} | {fm.get('format') or '-'} | {fm.get('preset') or '-'} | {refresh(p)} |")
         return
     date = a.date or ws.today()
     s = ws.slug(a.name)
@@ -104,15 +127,9 @@ def cmd_project(a):
         ws.stop(f"{cdir.name} already has a project named '{s}'. Continue it, or pick another name.")
     ws.stamp("project", dest, {"client": cdir.name, "project": a.name.strip(), "slug": s, "date": date, "folder": dest.name})
     (cdir / "raw-clips" / dest.name).mkdir(parents=True, exist_ok=True)
-    fs = formats()
-    if len(fs) == 1:  # one format: it is the default and nobody is asked
-        ws.write_fm(dest / "CONTEXT.md", {"format": fs[0].stem})
     refresh(dest)
     print(f"new project: {ws.rel(dest)}/")
     print(f"raw clips go in: {ws.rel(cdir / 'raw-clips' / dest.name)}/")
-    if len(fs) == 1:
-        fm, _ = ws.read_fm(fs[0])
-        print(f"format: {fs[0].stem} ({fm.get('label', '')}), the only one, so it is set without asking")
 
 
 def index_clips(clips_dir):
@@ -138,7 +155,10 @@ def index_clips(clips_dir):
 
 def cmd_clips(a):
     pdir = ws.project_dir(a.client, a.project)
-    clips_dir = pdir.parent / "raw-clips" / pdir.name
+    fm, _ = ws.read_fm(pdir / "CONTEXT.md")
+    if fm.get("raw_from"):
+        ws.stop(f"{pdir.name} is a short cut from {fm['raw_from']}: it uses that project's raw clips. Add clips there.")
+    clips_dir = ws.raw_clips_dir(pdir)
     clips_dir.mkdir(parents=True, exist_ok=True)
     if a.cmd == "add":
         sources = []
@@ -180,13 +200,56 @@ def cmd_format(a):
                                          if len(fs) == 1 else "More than one: ask the person which."))
         return
     pdir = ws.project_dir(a.client, a.project)
-    if a.cmd == "set":
-        if a.name not in [f.stem for f in fs]:
-            ws.stop(f"no format '{a.name}'. Formats: {', '.join(f.stem for f in fs)}.")
-        ws.write_fm(pdir / "CONTEXT.md", {"format": a.name})
-        refresh(pdir)
     fm, _ = ws.read_fm(pdir / "CONTEXT.md")
-    print(f"format: {fm.get('format') or 'not set'}")
+    print(f"format: {fm.get('format') or 'not set'}" + (f" (input {fm['input_format']})" if fm.get("input_format") else ""))
+
+
+def clip_aspects(clips_dir):
+    """{'16x9': n, '9x16': n} over the video clips in a raw-clips folder."""
+    n = {"16x9": 0, "9x16": 0}
+    for f in sorted(clips_dir.glob("*")) if clips_dir.is_dir() else []:
+        if f.suffix.lower() in VIDEO:
+            p = ws.probe(f)
+            if "width" in p:
+                n["16x9" if p["width"] > p["height"] else "9x16"] += 1
+    return n
+
+
+def cmd_route(a):
+    pdir = ws.project_dir(a.client, a.project)
+    fm, _ = ws.read_fm(pdir / "CONTEXT.md")
+    if a.cmd == "detect":
+        n = clip_aspects(ws.raw_clips_dir(pdir))
+        if not sum(n.values()):
+            ws.stop(f"no video clips for {pdir.name} yet (stage 02).")
+        guess = max(n, key=n.get)
+        print(f"clips: {n['9x16']} vertical, {n['16x9']} horizontal -> input looks like {guess.replace('x', ':')}")
+        if n["9x16"] and n["16x9"]:
+            print("note: the clips are mixed. Ask the person which the video is made from.")
+        return
+    if a.cmd == "set":
+        if fm.get("parent"):
+            ws.stop(f"{pdir.name} is a short spawned by hook fishing; its route was set by its parent {fm['parent']}.")
+        names = [f.stem for f in formats()]
+        for v in (a.input, a.output):
+            if v not in names:
+                ws.stop(f"no format '{v}'. Formats: {', '.join(names)}.")
+        route = next((r for r, io in ws.ROUTES.items() if io == (a.input, a.output)), None)
+        if not route:
+            ws.stop(f"{a.input} in, {a.output} out is not a route. A 9:16 clip cannot become 16:9. "
+                    f"Routes: " + ", ".join(f"{r} ({i} -> {o})" for r, (i, o) in ws.ROUTES.items()) + ".")
+        own = route == "vertical" and a.silences == "manual"   # a hand-cut clip: stage 05 measures it, then asks
+        if route != "horizontal" and not own and not a.target:
+            ws.stop("--target SECONDS is needed: how long the 9:16 video (or each short) should be.")
+        if own and not a.target:
+            print("note: the person cut this clip themselves, so no length is asked now: stage 05 measures it and asks then.")
+        if route == "horizontal" and a.target:
+            print("note: a 16:9 video keeps its length; --target is recorded but stage 05 does not cut to it.")
+        ws.write_fm(pdir / "CONTEXT.md", {"input_format": a.input, "format": a.output, "route": route,
+                                          "silences": a.silences, "target_seconds": f"{a.target:g}" if a.target else ""})
+        fm, _ = ws.read_fm(pdir / "CONTEXT.md")
+    print(f"route: {fm.get('route') or 'not set'}; input {fm.get('input_format') or '-'}; output {fm.get('format') or '-'}; "
+          f"silences cut by {fm.get('silences') or '-'}; target {fm.get('target_seconds') or '-'} s; next = {refresh(pdir)}")
 
 
 def cmd_status(a):
@@ -200,9 +263,14 @@ def cmd_status(a):
         for p in ps:
             fm, _ = ws.read_fm(p / "CONTEXT.md")
             nxt = refresh(p)
-            clips_dir = c / "raw-clips" / p.name
+            clips_dir = ws.raw_clips_dir(p)
             n = len([f for f in clips_dir.glob("*") if f.suffix.lower() in VIDEO | AUDIO]) if clips_dir.is_dir() else 0
-            print(f"- {p.name}: next = {nxt}; clips {n}; format {fm.get('format') or '-'}; preset {fm.get('preset') or '-'}")
+            print(f"- {p.name}: next = {nxt}; clips {n}; route {fm.get('route') or '-'}; format {fm.get('format') or '-'}; "
+                  f"target {fm.get('target_seconds') or '-'} s; preset {fm.get('preset') or '-'}"
+                  + (f"; short of {fm['parent']}" if fm.get("parent") else ""))
+            kids = children(p)
+            if kids:
+                print(f"    shorts: {', '.join(k.name for k in kids)}")
             for st in ws.PROJECT_STAGES:
                 v = ws.verdict(p / st)
                 made = any(f.name != ".gitkeep" for f in (p / st).iterdir()) if (p / st).is_dir() else False
@@ -254,13 +322,22 @@ def main(group, argv):
         return cmd_clips(ap.parse_args(argv))
     if group == "format":
         sub.add_parser("list")
-        for name in ("show", "set"):
+        p = sub.add_parser("show")
+        p.add_argument("client")
+        p.add_argument("project")
+        return cmd_format(ap.parse_args(argv))
+    if group == "route":
+        for name in ("detect", "set", "show"):
             p = sub.add_parser(name)
             p.add_argument("client")
             p.add_argument("project")
             if name == "set":
-                p.add_argument("name")
-        return cmd_format(ap.parse_args(argv))
+                p.add_argument("--input", required=True)
+                p.add_argument("--output", required=True)
+                p.add_argument("--silences", choices=["manual", "agent"], required=True)
+                p.add_argument("--target", type=float, help="seconds: the video's length, or each short's. Not needed "
+                                                            "for 16:9 kept 16:9, or for a 9:16 clip the person cut themselves")
+        return cmd_route(ap.parse_args(argv))
     if group == "check":
         for name in ("pass", "fail"):
             p = sub.add_parser(name)

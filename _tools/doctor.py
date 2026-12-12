@@ -65,9 +65,9 @@ def main(group, argv):
     line("Remotion engine", bool(pkg), f"remotion {pkg['version']}" if pkg else "not installed",
          "cd _runtime/remotion; npm install")
 
-    ear = shutil.which("earshot")
+    ear = shutil.which("earshot") or next((str(f) for f in [Path.home() / ".local" / "bin" / "earshot.exe"] if f.is_file()), None)
     if not ear:
-        line("Earshot", False, "not on PATH", "uv tool install \"earshot[mcp] @ git+https://github.com/Leonxlnx/earshot\"")
+        line("Earshot", False, "not installed (not on PATH, not in ~/.local/bin)", "uv tool install \"earshot[mcp] @ git+https://github.com/Leonxlnx/earshot\"")
     else:
         r = subprocess.run([ear, "doctor", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace")
         info = None
@@ -79,7 +79,7 @@ def main(group, argv):
             ex = info.get("extras", {})
             line("Earshot", True, f"{info.get('earshot', '?')}, bank of {info.get('bank', {}).get('sounds', '?')} sounds")
             line("Earshot listening tools", bool(ex.get("listen")), "on" if ex.get("listen") else "off",
-                 "see stages/10_sound/CONTEXT.md; without them loudness is measured with ffmpeg and judged by ear", needed=False)
+                 "see stages/11_sound/CONTEXT.md; without them loudness is measured with ffmpeg and judged by ear", needed=False)
         else:
             line("Earshot", True, (version([ear, "--version"]) or "installed") + " (doctor --json not readable)")
 

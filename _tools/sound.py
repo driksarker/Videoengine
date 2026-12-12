@@ -1,8 +1,10 @@
-"""Sound for stage 10: the effect audit, Earshot takes, licensed music, the mix and the master.
+"""Sound for stage 11: the effect audit, Earshot takes, licensed music, the mix and the master.
 
     vp sound find "<words>" [--n 20]                       search Earshot's bank and catalogue for a sound id
+    vp sound preview "<client>" "<project>" <id> [<id> ...]  Earshot takes for the planning page's sound options
+                                                           (07_plan/sound-previews/, with provenance)
     vp sound kit [calm|crisp|minimal|launch]               Earshot's own palettes: role, sound, level
-    vp sound audit "<client>" "<project>" [--check]        the cue table (10_sound/audit.md)
+    vp sound audit "<client>" "<project>" [--check]        the cue table (11_sound/audit.md)
     vp sound set "<client>" "<project>" <cue> <sound> <dB> [--dur S --apex S --pitch P --align A --seed N]
     vp sound sfx "<client>" "<project>" [--cue Q07 [--seed N] | --all] [--force]
     vp sound music list
@@ -10,8 +12,8 @@
     vp sound music loop <bed/warm|bed/playful|bed/8bit>    an Earshot loop on the shelf (tests, last resort)
     vp sound music previews "<client>" "<project>" [--track ID "WHY" ...] [--loops]
     vp sound music pick "<client>" "<project>" <n|none> [--start S]
-    vp sound mix "<client>" "<project>"                    10_sound/mix.wav, stems, mix.md
-    vp sound master "<client>" "<project>"                 10_sound/master.mp4, qa.md, CREDITS.md
+    vp sound mix "<client>" "<project>"                    11_sound/mix.wav, stems, mix.md
+    vp sound master "<client>" "<project>"                 11_sound/master.mp4, qa.md, CREDITS.md
     vp sound lint ["<client>" "<project>"]                 no code here makes a sound
     vp sound verify "<client>" "<project>" [--cue Q07 | --all]
 
@@ -19,7 +21,7 @@ The one door (_shared/sound.md): this module never makes a sample. A sound effec
 Earshot program (its own executable, called with an argument list); music is a licensed recording
 filed on the shelf `_shared/music/`; the voice is the clip's own audio. ffmpeg only trims, delays,
 levels, ducks, limits and sums files that already exist, and every file it is given must match an
-entry in `10_sound/provenance.json` by hash.
+entry in `11_sound/provenance.json` by hash.
 """
 import argparse
 import concurrent.futures
@@ -36,10 +38,10 @@ from pathlib import Path
 import ws
 
 SR = 48000
-STAGE = "10_sound"
+STAGE = "11_sound"
 EARSHOT_LOOPS = ("bed/warm", "bed/playful", "bed/8bit")
 
-# Working defaults (stages/10_sound/references/levels.md). A preset overrides any of them with the same
+# Working defaults (stages/11_sound/references/levels.md). A preset overrides any of them with the same
 # key in the frontmatter of presets/<preset>/sound.md.
 LEVELS = {
     "master_lufs": -14.0,        # integrated loudness of the master
@@ -258,7 +260,7 @@ def load_edit(pdir):
     p = pdir / "remotion" / "src" / "edit.json"
     edit = ws.read_json(p)
     if not edit:
-        ws.stop(f"{ws.rel(p)} is missing: stage 07 writes it (_shared/edit-json.md).")
+        ws.stop(f"{ws.rel(p)} is missing: stage 08 writes it (_shared/edit-json.md).")
     return edit, p
 
 
@@ -421,16 +423,24 @@ def measure_point(env, start_s, take, align):
 
 # ---------- find, kit ----------
 
-def cmd_find(a):
-    ids, version = bank()
-    cat = catalogue()
-    words = " ".join(a.words).strip()
+def find_ids(words):
+    """Earshot ids for a description, best first: the catalogue's own search, then the bank by its own words.
+    A catalogue id is returned as `make:<id>`, ready for a cue."""
+    ids, _ = bank()
     ranked = [s["id"] for s in (earshot(["sounds", "--search", words, "--json"]).get("sounds") or [])]
     terms = [t for t in re.split(r"[^a-z0-9_./]+", words.lower()) if t]
     for i, s in ids.items():                                  # the bank by its own words: id, kinds, notes
         hay = " ".join([i, " ".join(s.get("kinds") or []), s.get("notes") or ""]).lower()
         if i not in ranked and all(t in hay for t in terms):
             ranked.append(i)
+    return ranked
+
+
+def cmd_find(a):
+    ids, version = bank()
+    cat = catalogue()
+    words = " ".join(a.words).strip()
+    ranked = find_ids(words)
     if not ranked:
         print(f"Earshot has nothing for '{words}'. Try other words, or `earshot sounds --search` for the whole catalogue.")
         return 1
@@ -468,9 +478,48 @@ def cmd_kit(a):
 
 # ---------- audit ----------
 
+def sound_plan(pdir):
+    """The person's sound plan from the planning page (07_plan): [(beat n, t0, t1, their words, the option used)]."""
+    out = pdir / "07_plan"
+    page, ans = ws.read_json(out / "page.json"), ws.read_json(out / "answers.json", {}) or {}
+    if not page:
+        return [], None
+    rows = []
+    for b in page["beats"]:
+        a = (ans.get("beats") or {}).get(b["id"]) or {}
+        if (a.get("sound") or "").strip():
+            used = next((s for s in b.get("sound_options") or [] if s["id"] == a.get("sound_used")), None)
+            rows.append((b["n"], b["t0"], b["t1"], " ".join(a["sound"].split()), used["earshot"] if used else ""))
+    return rows, (ans.get("music") or "").strip()
+
+
+def cmd_preview(a):
+    """Render Earshot takes to offer on the planning page. They are previews: the mix renders its own takes."""
+    pdir = ws.project_dir(a.client, a.project)
+    out = pdir / "07_plan" / "sound-previews"
+    out.mkdir(parents=True, exist_ok=True)
+    exe = earshot_exe()
+    prov = ws.read_json(out / "provenance.json", {"files": {}}) or {"files": {}}
+    for ref in a.ids:
+        why = sound_problem(ref)
+        if why:
+            ws.stop(why)
+        made = ref.startswith("make:")
+        name = re.sub(r"[^A-Za-z0-9_.]+", "-", ref[5:] if made else ref) + ".wav"
+        argv = [exe] + (["make", "--sound", ref[5:]] if made else ["sfx", "render", ref]) + ["-o", str(out / name), "--json"]
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode or not (out / name).is_file():
+            ws.stop(f"Earshot refused {ref}: " + " ".join(((r.stderr or r.stdout) or "").strip().splitlines()[-2:]))
+        prov["files"][name] = {"origin": "earshot", "sound": ref, "argv": argv, "sha256": sha256(out / name),
+                               "earshot": earshot_version(), "use": "planning-page preview only; never mixed"}
+        print(f"{ref} -> {ws.rel(out / name)}")
+    ws.write_json(out / "provenance.json", prov)
+    print("give each file to plan.json as a sound option's \"preview\" (stages/07_plan/references/plan-json.md)")
+
+
 def cmd_audit(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "09_scenes")
+    ws.require_pass(pdir, "10_scenes")
     edit, _ = load_edit(pdir)
     rows, fps = cue_rows(edit, load_words(pdir))
     if not rows:
@@ -515,6 +564,14 @@ def cmd_audit(a):
             "| # | Cue | Time | What happens on the screen | Sound effect (Earshot id) | dB | Take |",
             "|---|---|---|---|---|---|---|"]
     tail = ["", "Sounds used: " + (", ".join(f"`{k}` x{v}" for k, v in sorted(used.items())) or "none yet") + "."]
+    planned, music_feel = sound_plan(pdir)
+    if planned or music_feel:
+        tail += ["", "## The person's sound plan (from the planning page)", "",
+                 "Every cue near one of these beats follows what the person wrote. The table above starts from it.", ""]
+        tail += [f"- beat {n} ({t0:.2f}-{t1:.2f} s): {text}" + (f" · from Earshot `{eid}`" if eid else "")
+                 for n, t0, t1, text, eid in planned]
+        if music_feel:
+            tail += ["", f"Music feel: {music_feel}"]
     if problems:
         tail += ["", "## To settle before the effects are rendered", ""] + [f"- {p}" for p in problems]
     out = sdir(pdir) / "audit.md"
@@ -589,7 +646,7 @@ def render_take(out_dir, exe, row, nth, seed_override=None):
 
 def cmd_sfx(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "09_scenes")
+    ws.require_pass(pdir, "10_scenes")
     edit, _ = load_edit(pdir)
     rows, _ = cue_rows(edit, load_words(pdir))
     todo = [r for r in rows if filled(r["cue"])]
@@ -782,7 +839,7 @@ def cmd_music_loop(a):
 def cmd_music_list(a):
     ts = tracks()
     if not ts:
-        print("The music shelf is empty. Source tracks: stages/10_sound/references/music.md")
+        print("The music shelf is empty. Source tracks: stages/11_sound/references/music.md")
         return
     print("| id | title | author | origin | licence | bpm | s | mood |")
     print("|---|---|---|---|---|---|---|---|")
@@ -850,7 +907,7 @@ def voice_gain(pdir, lv):
 
 def cmd_music_previews(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "09_scenes")
+    ws.require_pass(pdir, "10_scenes")
     lv = levels(pdir)
     edit, _ = load_edit(pdir)
     words = load_words(pdir)
@@ -872,16 +929,16 @@ def cmd_music_previews(a):
     if len(chosen) > 10:
         ws.stop(f"{len(chosen)} tracks: name the ten that fit, each with --track ID \"why it fits\".")
     if not chosen:
-        ws.stop("no candidate tracks. The shelf has no licensed track yet: stages/10_sound/references/music.md says how to "
+        ws.stop("no candidate tracks. The shelf has no licensed track yet: stages/11_sound/references/music.md says how to "
                 "source them (Earshot's loops are offered only with --loops).")
     total = duration(pdir, edit)
     w0, span = busiest(words, rows, total)
     picture = pdir / STAGE / "picture.mp4"                 # the clean picture; before it exists, the latest draft
     if not picture.is_file():
-        drafts = sorted((pdir / "09_scenes").glob("draft*.mp4"), key=lambda f: f.stat().st_mtime)
+        drafts = sorted((pdir / "10_scenes").glob("draft*.mp4"), key=lambda f: f.stat().st_mtime)
         picture = drafts[-1] if drafts else picture
     if not picture.is_file():
-        ws.stop("no picture to put under the previews: neither a draft in 09_scenes/ nor 10_sound/picture.mp4.")
+        ws.stop("no picture to put under the previews: neither a draft in 10_scenes/ nor 11_sound/picture.mp4.")
     vm, vg = voice_gain(pdir, lv)
     vch = audio_info(clip)["channels"]
     odir = sdir(pdir) / "music" / "options"
@@ -1050,7 +1107,7 @@ def plan_signature(pdir):
 
 def cmd_mix(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "09_scenes")
+    ws.require_pass(pdir, "10_scenes")
     if run_lint(pdir, quiet=True):
         ws.stop("the lint failed, so nothing was mixed.")
     lv = levels(pdir)
@@ -1198,7 +1255,7 @@ def cmd_mix(a):
 
 def cmd_master(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "09_scenes")
+    ws.require_pass(pdir, "10_scenes")
     if run_lint(pdir, quiet=True):
         ws.stop("the lint failed, so nothing was mastered.")
     out_dir = sdir(pdir)
@@ -1379,6 +1436,8 @@ def main(group, argv):
     p.add_argument("--n", type=int, default=20)
     p = sub.add_parser("kit")
     p.add_argument("preset", nargs="?", default="launch", choices=["calm", "crisp", "minimal", "launch"])
+    p = project("preview")
+    p.add_argument("ids", nargs="+", help="Earshot bank ids, or make:<catalogue id>")
     project("audit").add_argument("--check", action="store_true")
     p = project("set")
     p.add_argument("cue")
@@ -1429,5 +1488,5 @@ def main(group, argv):
     if a.cmd == "music":
         return {"list": cmd_music_list, "add": cmd_music_add, "loop": cmd_music_loop, "previews": cmd_music_previews,
                 "pick": cmd_music_pick}[a.mcmd](a)
-    return {"find": cmd_find, "kit": cmd_kit, "audit": cmd_audit, "set": cmd_set, "sfx": cmd_sfx, "mix": cmd_mix,
+    return {"find": cmd_find, "kit": cmd_kit, "preview": cmd_preview, "audit": cmd_audit, "set": cmd_set, "sfx": cmd_sfx, "mix": cmd_mix,
             "master": cmd_master, "lint": cmd_lint, "verify": cmd_verify}[a.cmd](a)

@@ -1,4 +1,4 @@
-"""Stage 06: the planning document. The clip's script beat by beat, three design options per beat from the
+"""Stage 07: the planning document. The clip's script beat by beat, three design options per beat from the
 preset's Inspiration Guide, and empty boxes where the person plans each scene and pastes reference images.
 
     vp plan build "<client>" "<project>"                 check plan.json, cut a preview per beat, copy the stills
@@ -6,17 +6,18 @@ preset's Inspiration Guide, and empty boxes where the person plans each scene an
     vp plan stop  "<client>" "<project>"                 end the page server
     vp plan check "<client>" "<project>"                 which beats are empty, is the look picked; exit 1 if not done
 
-The agent writes <project>/06_plan/plan.json: what it offers (stages/06_plan/references/plan-json.md has the
+The agent writes <project>/07_plan/plan.json: what it offers (stages/07_plan/references/plan-json.md has the
 shape). `build` turns it into page.json, beats/ and stills/. `open` serves _runtime/plan/plan.html on
 127.0.0.1 and returns at once; the server keeps running until `stop`. Everything the person does is saved as
 they go, by the server and by nothing else:
 
-    06_plan/answers.json   the person's plan per beat, the option they started from, their look, their images
-    06_plan/images/        pasted or dropped images: beat-03-1.png for beat 3, general-1.png for the whole edit
-    06_plan/plan.md        the whole plan as text, rewritten on every save: what the agent reads back
+    07_plan/answers.json   the person's plan per beat, the option they started from, their sound plan per beat and
+                           the sound option they started from, the music feel, their look, their images
+    07_plan/images/        pasted or dropped images: beat-03-1.png for beat 3, general-1.png for the whole edit
+    07_plan/plan.md        the whole plan as text, rewritten on every save: what the agent reads back
 
 No command here writes the person's plan, and `check` never records the stage's check: the agent records it
-(`vp check pass ... 06_plan`) only after the person says the plan is done.
+(`vp check pass ... 07_plan`) only after the person says the plan is done.
 """
 import argparse
 import datetime
@@ -49,6 +50,8 @@ IMG_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "
 STILL_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 CLIP_EXT = {".mp4", ".webm", ".mov", ".m4v"}
 FONT_EXT = {".ttf", ".otf", ".woff", ".woff2"}
+AUDIO_EXT = {".wav", ".mp3", ".m4a", ".ogg", ".flac"}
+SOUND_IDS = ("S1", "S2", "S3")
 MAX_IMAGE = 40 * 1024 * 1024
 MAX_SAVE = 4 * 1024 * 1024
 SENT_END = re.compile(r"[.?!…。！？।؟][\"'”’»)\]]*$")
@@ -67,7 +70,7 @@ def context(client, project):
         f, _ = ws.read_fm(ffile)
         fmt = {"width": int(f.get("width") or 0), "height": int(f.get("height") or 0)}
     preset = rec.get("preset") or ""
-    return SimpleNamespace(pdir=pdir, cdir=pdir.parent, out=pdir / "06_plan", prep=pdir / "05_prep", rec=rec, fmt=fmt,
+    return SimpleNamespace(pdir=pdir, cdir=pdir.parent, out=pdir / "07_plan", prep=pdir / "05_prep", rec=rec, fmt=fmt,
                            preset=preset, preset_dir=(ws.PRESETS / preset) if preset else None,
                            args=f'"{pdir.parent.name}" "{pdir.name}"')
 
@@ -179,6 +182,27 @@ def validate(plan, words, c):
                 errs.append(f"{ow}: still is not an image that exists: {o.get('still')}")
             if o.get("clip") and not (resolve(o["clip"]).is_file() and resolve(o["clip"]).suffix.lower() in CLIP_EXT):
                 errs.append(f"{ow}: clip is not a video that exists: {o['clip']}")
+        snd = b.get("sound_options")
+        if snd is not None:   # optional: a preset with a Sound Guide offers up to three Earshot sounds per beat
+            if not isinstance(snd, list) or not 1 <= len(snd) <= 3 or [s.get("id") for s in snd] != list(SOUND_IDS[:len(snd)]):
+                errs.append(f"{who}: sound_options needs one to three options with ids S1, S2, S3 in that order")
+            else:
+                for s in snd:
+                    sw = f"{who} sound {s.get('id')}"
+                    for key in ("name", "earshot", "why"):
+                        if not str(s.get(key) or "").strip():
+                            errs.append(f"{sw}: {key} is missing")
+                    prev = resolve(s.get("preview") or "")
+                    if not s.get("preview") or not prev.is_file() or prev.suffix.lower() not in AUDIO_EXT:
+                        errs.append(f"{sw}: preview is not a sound file that exists (render it: vp sound preview): {s.get('preview')}")
+                    ref = s.get("reference") or {}
+                    if ref and (not ref.get("excerpt") or not resolve(ref["excerpt"]).is_file()):
+                        errs.append(f"{sw}: reference.excerpt is not a file that exists: {ref.get('excerpt')}")
+        if "sound" in b or "sound_used" in b:
+            errs.append(f"{who}: sound and sound_used are the person's; they never go in plan.json")
+    music = plan.get("music")
+    if music is not None and (not isinstance(music, dict) or not str(music.get("feel") or "").strip()):
+        errs.append("music needs a feel: one line on the music the references use, e.g. {\"feel\": \"warm lo-fi, 85-95 BPM\"}")
     if expect != len(words) and not any("w0 and w1" in e for e in errs):
         errs.append(f"the beats stop at word {expect - 1} but the clip has words up to {len(words) - 1}")
     return errs
@@ -195,7 +219,7 @@ def auto_lines(words, w0, w1):
 
 
 def copy_in(src, folder, label):
-    """Copy a file into a 06_plan subfolder under a stable name; the same source is copied once."""
+    """Copy a file into a 07_plan subfolder under a stable name; the same source is copied once."""
     src = resolve(src)
     safe = re.sub(r"[^A-Za-z0-9_-]+", "-", label).strip("-") or "file"
     name = f"{safe}-{hashlib.sha1(str(src.resolve()).encode('utf-8')).hexdigest()[:6]}{src.suffix.lower()}"
@@ -211,7 +235,7 @@ def cmd_build(a):
     ws.require_pass(c.pdir, "05_prep")
     src = c.out / "plan.json"
     if not src.is_file():
-        ws.stop(f"no {ws.rel(src)}. Write it first; its shape is in stages/06_plan/references/plan-json.md.")
+        ws.stop(f"no {ws.rel(src)}. Write it first; its shape is in stages/07_plan/references/plan-json.md.")
     clip = c.prep / "clip.mp4"
     wdata = ws.read_json(c.prep / "words.json")
     if not clip.is_file() or not wdata or not wdata.get("words"):
@@ -225,7 +249,7 @@ def cmd_build(a):
     if errs:
         ws.stop("plan.json needs fixing:\n  " + "\n  ".join(errs))
 
-    for sub in ("beats", "stills", "fonts"):
+    for sub in ("beats", "stills", "fonts", "sounds"):
         if (c.out / sub).exists():
             shutil.rmtree(c.out / sub)
     (c.out / "beats").mkdir(parents=True)
@@ -256,6 +280,10 @@ def cmd_build(a):
             o["still"] = copy_in(o["still"], c.out / "stills", o["entry"])
             if o.get("clip"):
                 o["clip"] = copy_in(o["clip"], c.out / "stills", o["entry"])
+        for s in b.get("sound_options") or []:   # previews (Earshot takes) and listen-only reference excerpts
+            s["preview"] = copy_in(s["preview"], c.out / "sounds", s["earshot"])
+            if (s.get("reference") or {}).get("excerpt"):
+                s["reference"]["excerpt"] = copy_in(s["reference"]["excerpt"], c.out / "sounds", "ref-" + s["id"])
     for f in plan["look"]["fonts"]:
         for part in ("regular", "special"):
             if f[part].get("file"):
@@ -263,7 +291,7 @@ def cmd_build(a):
     page = {"title": plan["title"].strip(), "source": plan.get("source") or "", "preset": plan.get("preset") or c.preset,
             "client": c.cdir.name, "project": c.pdir.name, "clip": "05_prep/clip.mp4", "length": round(length, 1),
             "format": c.fmt, "kinds": KINDS, "built": datetime.datetime.now().isoformat(timespec="seconds"),
-            "look": plan["look"], "beats": beats}
+            "look": plan["look"], "music": plan.get("music") or None, "beats": beats}
     write_text(c.out / "page.json", json.dumps(page, indent=1, ensure_ascii=False) + "\n")
     write_md(c.out)
     print(f"{len(beats)} beats, {page['length']} s -> {ws.rel(c.out)}/page.json, beats/, stills/")
@@ -299,7 +327,7 @@ def write_md(out):
     done = len(page["beats"]) - len(empty)
     md = [f"# {page['title']}: edit plan", "",
           f"Client {page['client']}, project {page['project']}, preset {page['preset'] or 'none'}. {page['length']} s, "
-          f"{len(page['beats'])} beats, {done} planned by the person. Generated from `06_plan/answers.json` on every save; "
+          f"{len(page['beats'])} beats, {done} planned by the person. Generated from `07_plan/answers.json` on every save; "
           "the person changes the plan in the planning page, not here.", "",
           "## The look", ""]
     md.append("- Palette: " + (f"**{palette['name']}** (" + ", ".join(
@@ -307,8 +335,12 @@ def write_md(out):
         if palette else "not picked"))
     md.append("- Fonts: " + (f"**{font['name']}** (regular {font_words(font['regular'])}, special {font_words(font['special'])})"
                              if font else "not picked"))
+    if page.get("music"):
+        md += ["", "## Music", "", f"Offered: {page['music'].get('feel')}"
+               + (f" ({page['music']['seen']})" if page["music"].get("seen") else ""), "",
+               "**The person's music feel:** " + ((ans.get("music") or "").strip() or "(empty)")]
     md += ["", "## Notes for the whole edit", "", (ans.get("notes") or "").strip() or "(none)", ""]
-    md += [f"- image: `06_plan/{p}`" for p in ans.get("general_images") or []]
+    md += [f"- image: `07_plan/{p}`" for p in ans.get("general_images") or []]
     md += ["", "## The cut", ""]
     for b in page["beats"]:
         a = beats_ans.get(b["id"]) or {}
@@ -319,7 +351,12 @@ def write_md(out):
         md += ["", "**Plan:**", "", (a.get("plan") or "").strip() or "(empty)", ""]
         if used:
             md += [f"**Started from:** option {used['id']}, {used['name']}, entry {used['entry']}, {KINDS[used['kind']]}", ""]
-        imgs = [f"- image: `06_plan/{p}`" for p in a.get("images") or []]
+        if b.get("sound_options") or (a.get("sound") or "").strip():
+            md += ["**Sound:**", "", (a.get("sound") or "").strip() or "(empty)", ""]
+            su = next((s for s in b.get("sound_options") or [] if s["id"] == a.get("sound_used")), None)
+            if su:
+                md += [f"**Sound started from:** {su['id']}, {su['name']}, Earshot `{su['earshot']}`", ""]
+        imgs = [f"- image: `07_plan/{p}`" for p in a.get("images") or []]
         md += imgs + ([""] if imgs else [])
     write_text(out / "plan.md", re.sub(r"\n{3,}", "\n\n", "\n".join(md)).rstrip("\n") + "\n")
 
@@ -339,9 +376,12 @@ def clean_answers(raw, page, out):
     beats, given = {}, raw.get("beats") if isinstance(raw.get("beats"), dict) else {}
     for b in page["beats"]:
         a = given.get(b["id"]) if isinstance(given.get(b["id"]), dict) else {}
+        offered = [s["id"] for s in b.get("sound_options") or []]
         beats[b["id"]] = {"plan": str(a.get("plan") or "")[:20000], "used": a.get("used") if a.get("used") in ("A", "B", "C") else "",
-                          "images": images(a.get("images"), f"beat-{b['n']:02d}")}
+                          "images": images(a.get("images"), f"beat-{b['n']:02d}"), "sound": str(a.get("sound") or "")[:5000],
+                          "sound_used": a.get("sound_used") if a.get("sound_used") in offered else ""}
     return {"look": {"palette": pal, "font": font}, "notes": str(raw.get("notes") or "")[:20000],
+            "music": str(raw.get("music") or "")[:5000],
             "general_images": images(raw.get("general_images"), "general"), "beats": beats,
             "saved": datetime.datetime.now().isoformat(timespec="seconds")}
 
@@ -418,6 +458,7 @@ def make_handler(c, token, httpd_ref):
         def send_file(self, f):
             size = f.stat().st_size
             ctype = {".md": "text/markdown; charset=utf-8", ".json": "application/json", ".mp4": "video/mp4",
+                     ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac",
                      ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf"}.get(
                 f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
             start, end, code = 0, size - 1, 200
@@ -551,7 +592,7 @@ def cmd_serve(a):
     """The server itself. `open` starts this in the background; it is not run by hand."""
     c = context(a.client, a.project)
     if not (c.out / "page.json").is_file():
-        ws.stop("no 06_plan/page.json. Run the build first.")
+        ws.stop("no 07_plan/page.json. Run the build first.")
     ref = [None]
     port = a.port
     if not port and not port_open(home_port(c)):
@@ -611,7 +652,7 @@ def running(c):
 def cmd_open(a):
     c = context(a.client, a.project)
     if not (c.out / "page.json").is_file():
-        ws.stop(f"no 06_plan/page.json for {c.pdir.name}. Run `python _tools/vp.py plan build {c.args}` first.")
+        ws.stop(f"no 07_plan/page.json for {c.pdir.name}. Run `python _tools/vp.py plan build {c.args}` first.")
     if not PAGE.is_file():
         ws.stop(f"the planning page is missing: {ws.rel(PAGE)}.")
     info = running(c)
@@ -677,7 +718,7 @@ def cmd_stop(a):
 def cmd_check(a):
     c = context(a.client, a.project)
     if not (c.out / "page.json").is_file():
-        ws.stop(f"no 06_plan/page.json for {c.pdir.name}. Run `python _tools/vp.py plan build {c.args}` first.")
+        ws.stop(f"no 07_plan/page.json for {c.pdir.name}. Run `python _tools/vp.py plan build {c.args}` first.")
     page, ans, empty, palette, font = state(c.out)
     stale = (c.out / "plan.json").is_file() and (c.out / "plan.json").stat().st_mtime > (c.out / "page.json").stat().st_mtime + 1
     n = len(page["beats"])
@@ -689,13 +730,18 @@ def cmd_check(a):
     print(f"palette: {palette['name'] if palette else 'NOT PICKED'}")
     print(f"fonts: {font['name'] if font else 'NOT PICKED'}")
     print(f"images pasted: {images}; notes for the whole edit: {'yes' if (ans.get('notes') or '').strip() else 'none'}")
+    offered = [b for b in page["beats"] if b.get("sound_options")]
+    if offered or page.get("music"):
+        heard = sum(1 for b in page["beats"] if ((ans.get("beats") or {}).get(b["id"]) or {}).get("sound", "").strip())
+        print(f"sound planned on {heard} beat(s) ({len(offered)} offered sound options); music feel: "
+              f"{'yes' if (ans.get('music') or '').strip() else 'none'} (the sound plan is optional: stage 11 fills the rest)")
     if stale:
         print(f"plan.json changed after the last build: run `python _tools/vp.py plan build {c.args}` again")
     if empty or not palette or not font or stale:
         print("not done: the person still has the above to fill in. Nothing is recorded.")
         return 1
     print("complete. When the person says the plan is done, record it: "
-          f"python _tools/vp.py check pass {c.args} 06_plan")
+          f"python _tools/vp.py check pass {c.args} 07_plan")
     return 0
 
 

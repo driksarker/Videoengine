@@ -109,6 +109,19 @@
   .seen { font-size: 11.5px; color: var(--soft); line-height: 1.45; }
   .seen .cam { color: var(--blue); margin-top: 8px; }
 
+  /* sound */
+  .sndbox { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .sndbox textarea { min-height: 52px; }
+  .snds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+  .snd { border: 1.5px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .snd.used { border-color: var(--blue); background: var(--pick); }
+  .snd .t { font-weight: 700; font-size: 12.5px; line-height: 1.25; }
+  .snd .d { font-size: 11.5px; line-height: 1.35; }
+  .snd .ref { font-size: 10.5px; color: var(--faint); }
+  .snd audio { width: 100%; height: 30px; }
+  .snd .hear { font-size: 10.5px; color: var(--soft); margin-top: 2px; }
+  .snd .acts { display: flex; justify-content: center; margin-top: auto; }
+
   @media (max-width: 1000px) {
     .beat { grid-template-columns: 1fr; }
     .right { grid-template-columns: minmax(0, 1fr) 130px; }
@@ -116,7 +129,7 @@
   }
   @media (max-width: 640px) {
     h1 { font-size: 30px; }
-    .opts { grid-template-columns: 1fr; }
+    .opts, .snds { grid-template-columns: 1fr; }
     .right { grid-template-columns: 1fr; }
     .player { max-width: 200px; }
   }
@@ -179,8 +192,10 @@ window.addEventListener("pagehide", () => {
 
 function beatAns(id) {
   ans.beats ??= {};
-  const a = (ans.beats[id] ??= { plan: "", used: "", images: [] });
+  const a = (ans.beats[id] ??= { plan: "", used: "", images: [], sound: "", sound_used: "" });
   a.images ??= [];
+  a.sound ??= "";
+  a.sound_used ??= "";
   return a;
 }
 
@@ -364,6 +379,63 @@ function general() {
     ta, dropZone("general"));
 }
 
+// The music the references use, offered as one line; the person writes the feel they want.
+function music() {
+  if (!page.music) return null;
+  const ta = $("textarea", { "aria-label": "Music feel", placeholder: "The music you want under this clip: mood, tempo, where it drops out…",
+    oninput: (e) => { ans.music = e.target.value; save(); } });
+  ta.value = ans.music || "";
+  return $("div", { class: "card section" },
+    $("h2", {}, "Music"),
+    $("p", { class: "sub" }, "What the preset's references use: ", $("b", {}, page.music.feel), page.music.seen ? ` (${page.music.seen})` : "",
+      ". The music itself is picked at the sound stage from licensed tracks; here you say what it should feel like."),
+    ta);
+}
+
+// One Earshot sound offered for a beat: its preview, and the reference moment it is modelled on (listen only).
+function soundOption(b, s, ta) {
+  const a = beatAns(b.id);
+  const ref = s.reference || {};
+  const el = $("div", { class: `snd ${a.sound_used === s.id ? "used" : ""}` },
+    $("div", { class: "t" }, `${s.id} · ${s.name}`),
+    $("div", { class: "d" }, s.why),
+    $("audio", { src: s.preview, controls: true, preload: "none" }),
+    $("div", { class: "ref" }, `Earshot ${s.earshot}`),
+    ref.excerpt && $("div", { class: "hear" }, "Heard in the references: ", ref.what || ""),
+    ref.excerpt && $("audio", { src: ref.excerpt, controls: true, preload: "none" }),
+    $("div", { class: "acts" }, $("button", { class: "use", title: "Put this sound in your box, then edit it", onclick: () => {
+      const text = `${s.id} · ${s.name} (Earshot ${s.earshot})`;
+      ta.value = ta.value.trim() ? `${ta.value.trim()}\n${text}` : text;
+      a.sound = ta.value;
+      a.sound_used = s.id;
+      grow(ta);
+      ta.closest(".sndbox").querySelectorAll(".snd").forEach((x) => x.classList.remove("used"));
+      el.classList.add("used");
+      save();
+      ta.focus();
+    } }, "Use this")));
+  return el;
+}
+
+function soundBox(b) {
+  if (!(b.sound_options || []).length) return null;
+  const a = beatAns(b.id);
+  const ta = $("textarea", { id: `sound-${b.id}`, placeholder: "Optional. What do you hear in this beat? A whoosh on the cut, a pop on the number, nothing…",
+    oninput: (e) => {
+      a.sound = e.target.value;
+      if (!a.sound.trim() && a.sound_used) {
+        a.sound_used = "";
+        ta.closest(".sndbox").querySelectorAll(".snd").forEach((x) => x.classList.remove("used"));
+      }
+      save();
+    }, onfocus: () => setActive(b.id) });
+  ta.value = a.sound || "";
+  return $("div", { class: "sndbox" },
+    $("label", { class: "ask", for: `sound-${b.id}` }, "What do you hear?"), ta,
+    $("div", { class: "label", style: "margin-top:12px" }, "Sound options from Earshot, beside the reference moment each is modelled on"),
+    $("div", { class: "snds" }, b.sound_options.map((s) => soundOption(b, s, ta))));
+}
+
 function option(b, o, ta) {
   const a = beatAns(b.id);
   const ratio = page.format && page.format.width ? `aspect-ratio:${page.format.width} / ${page.format.height}` : "aspect-ratio:9 / 16";
@@ -414,7 +486,8 @@ function beat(b) {
       $("label", { class: "ask", for: `plan-${b.id}` }, "What goes on screen?"),
       ta, dropZone(b.id),
       $("div", { class: "label", style: "margin-top:16px" }, "Design options from the Inspiration Guide"),
-      $("div", { class: "opts" }, (b.options || []).map((o) => option(b, o, ta)))),
+      $("div", { class: "opts" }, (b.options || []).map((o) => option(b, o, ta))),
+      soundBox(b)),
     $("div", { class: "right" },
       $("div", { class: "script" }, $("div", { class: "label", style: "margin-bottom:8px" }, "Script"),
         b.lines.map((l) => $("p", {}, l.text, $("small", {}, stamp(l.t))))),
@@ -435,7 +508,7 @@ async function copyPlan() {
     box.select();
     const ok = document.execCommand("copy");
     box.remove();
-    if (!ok) { setStatus("error", "Could not copy. The plan is in the project's 06_plan/plan.md."); return; }
+    if (!ok) { setStatus("error", "Could not copy. The plan is in the project's 07_plan/plan.md."); return; }
   }
   setStatus("", "Plan copied");
   setTimeout(() => setStatus("", SAVED), 1800);
@@ -451,7 +524,7 @@ async function copyPlan() {
     return;
   }
   document.title = `${page.title || "Edit"} · edit plan`;
-  app.replaceChildren(header(), look(), general(),
+  app.replaceChildren(...[header(), look(), music(), general()].filter(Boolean),
     $("h2", { class: "cut-title" }, "The cut"),
     $("p", { class: "cut-sub" }, "Beat by beat. The boxes on the left are yours: nothing is planned until you write it."),
     ...page.beats.map(beat));

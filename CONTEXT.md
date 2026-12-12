@@ -1,7 +1,7 @@
 # Video Production Workspace - the pipelines
 
 Two pipelines over two shelves. The edit pipeline runs once per project; the preset pipeline runs once per
-new style and feeds stage 04.
+new style and feeds stage 06.
 
 ## Edit pipeline (`stages/`): raw clips in, master out
 
@@ -9,14 +9,15 @@ new style and feeds stage 04.
 |---|---|---|
 | [01_intake](stages/01_intake/CONTEXT.md) | pick the client and the project | the person confirms the line read back |
 | [02_raw-clips](stages/02_raw-clips/CONTEXT.md) | gather and index the raw clips | the person confirms the clip list |
-| [03_format](stages/03_format/CONTEXT.md) | set the format (9:16 today) | a script: the record has a format |
-| [04_preset](stages/04_preset/CONTEXT.md) | choose a preset, or make one | the person's pick |
-| [05_prep](stages/05_prep/CONTEXT.md) | transcript, silence cut, 9:16 clip | the person watches the clip |
-| [06_plan](stages/06_plan/CONTEXT.md) | planning document; the person plans | the person says it is planned |
-| [07_captions](stages/07_captions/CONTEXT.md) | assets, timeline, caption design | the person approves the caption sheet |
-| [08_storyboard](stages/08_storyboard/CONTEXT.md) | stills of the key moments | the person approves the storyboard |
-| [09_scenes](stages/09_scenes/CONTEXT.md) | animate, fill in between, draft | the person approves the draft |
-| [10_sound](stages/10_sound/CONTEXT.md) | sound effects, music, master | the person watches the master |
+| [03_route](stages/03_route/CONTEXT.md) | 9:16 or 16:9 in, the output, who cuts silences, the length | the person confirms the route read back |
+| [04_hooks](stages/04_hooks/CONTEXT.md) | repurpose only: fish a long video for hooks; one short per pick | the person picks; spawn records it |
+| [05_prep](stages/05_prep/CONTEXT.md) | transcript, silence cut to the target, clip in the output shape | the person watches the raw clip |
+| [06_preset](stages/06_preset/CONTEXT.md) | choose a preset of the project's format, or make one | the person's pick |
+| [07_plan](stages/07_plan/CONTEXT.md) | planning document; the person plans | the person says it is planned |
+| [08_captions](stages/08_captions/CONTEXT.md) | assets, timeline, caption design | the person approves the caption sheet |
+| [09_storyboard](stages/09_storyboard/CONTEXT.md) | stills of the key moments | the person approves the storyboard |
+| [10_scenes](stages/10_scenes/CONTEXT.md) | animate, fill in between, draft | the person approves the draft |
+| [11_sound](stages/11_sound/CONTEXT.md) | sound effects, music, master | the person watches the master |
 
 ## Preset pipeline (`preset-making/`): references and a board in, a preset out
 
@@ -29,13 +30,26 @@ See [preset-making/CONTEXT.md](preset-making/CONTEXT.md). Its product is a folde
 - Product (new each run): `clients/<Client>/<YYYY-MM-DD_project>/` and `preset-making/runs/<preset>/`.
 
 Contracts live in `stages/`; their output goes to the project folder, in a folder with the stage's name.
-Stages 01 to 04 write the project's record (`CONTEXT.md` frontmatter) and the raw-clips folder instead.
+Stages 01, 02, 03 and 06 write the project's record (`CONTEXT.md` frontmatter) and the raw-clips folder instead.
+
+## Three routes
+
+Stage 03 sets one; every later stage reads it from the record.
+
+| Route | In → out | Path |
+|---|---|---|
+| `vertical` | 9:16 → 9:16 | 05 → 06 → 07 … 11 |
+| `horizontal` | 16:9 → 16:9 | 05 → 06, where it stops: 16:9 presets are **unfinished (U1)** |
+| `repurpose` | 16:9 → 9:16 shorts | 04 (hook fishing) → one child project per short, each 05 → 06 → 07 … 11 |
+
+Unfinished parts and suggestions for them: [_shared/open-items.md](_shared/open-items.md).
 
 ## Naming
 
 - Client folder: the client's name as typed, minus characters Windows or the tools reject (`Acme Co`).
 - Project folder: `YYYY-MM-DD_project-name`, lowercase with hyphens (`2026-12-09_focus-tips`). The same name is
   used for its raw clips: `clients/<Client>/raw-clips/<YYYY-MM-DD_project>/`.
+- A short from hook fishing: `YYYY-MM-DD_<long video's project>-hook-NN`; it has no raw-clips folder of its own.
 - Preset folder: lowercase with hyphens. References are `P01`, `P02`...; animations are `P03-A06 <name>`.
 
 ## Status

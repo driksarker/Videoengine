@@ -2,7 +2,8 @@
 
     vp prep words  "<client>" "<project>" [--clip "<file name>"] [--cpu] [--redo]
     vp prep accept "<client>" "<project>" <id> [<id> ...]
-    vp prep cut    "<client>" "<project>" [--keep 12.4-40.1,55-71.2] [--gap 0.2] [--pad 0.03] [--max SECONDS] [--redo]
+    vp prep cut    "<client>" "<project>" [--keep 12.4-40.1,55-71.2] [--gap 0.2] [--pad 0.03] [--target SECONDS]
+                   [--no-cut | --tidy] [--redo]
     vp prep frame  "<client>" "<project>" [--layout thirds|centre] [--smooth 0.5] [--words-only] [--redo]
 
 Everything is written to the project's 05_prep/ folder. The raw clip is only read.
@@ -15,13 +16,22 @@ words   picks the raw clip (--clip when the project has more than one), makes th
            source.md (the cutting sheet: sentences in source seconds with pauses and camera angles),
            shots.json, shots/, shots.jpg
 accept  keeps listen notes as said. Only on the person's decision.
-cut     keeps the --keep ranges (source seconds; default all) and drops every silence longer than
-        --gap, leaving --pad around speech. Joins land on whole frames and get a 5 ms audio fade.
-        Refuses while listen notes are open.
+cut     keeps the --keep ranges (source seconds; default all, or the ranges a short got from hook fishing;
+        a rearranged short's play its hook first, so they may run back in the source, and cut.md says where)
+        and drops every silence longer than --gap, leaving --pad around speech. Joins land on whole frames and
+        get a 5 ms audio fade. Refuses while listen notes are open.
+        The length aimed for is the record's target_seconds (stage 03), else the format's max_seconds
+        (0 = no limit). Too short for the target: the gap is relaxed up to 0.5 s so natural pauses stay; speech
+        is never slowed or stretched. --no-cut (the default when the record says the person cut the silences
+        themselves) keeps the ranges whole and only measures. --tidy is the light tidy for a hand-cut clip:
+        only pauses longer than 0.6 s come out, each left about 0.3 s long, so the person's rhythm stays.
+        A hand-cut clip has no length asked in stage 03: the cut measures it. --target then is the length the
+        person asked for after seeing it (it is recorded); the clip can be made shorter, never longer.
         -> cut.mp4, cut.json, cut.md (length, how far over the limit, what was left out)
 frame   follows the speaker's nose through cut.mp4 and crops to the format's size with the nose on the
         vertical centre line. --layout thirds (one speaker): eyes on the upper third line. --layout
-        centre (interview): full height. Left out, it is chosen from the shot list.
+        centre (interview): full height. Left out, it is chosen from the shot list. When the source already
+        has the format's shape (9:16 in and out, or 16:9 in and out) the picture is only scaled, never cropped.
         -> clip.mp4, track.json, words.json (the final words, on clip.mp4's own timeline),
            transcript.md (rewritten for the final clip)
 
@@ -29,7 +39,8 @@ Silences are found in the sound, not in the word times: Whisper stretches a word
 follows it, so the gaps between its words are not the pauses. A voice detector marks where speech is
 (speech.json); the words say which of it to keep and where each word lands after the cut.
 
-The format's width, height, fps and max_seconds come from _shared/formats/<format>.md.
+The format's width, height, fps and max_seconds come from _shared/formats/<format>.md; the route, who cuts the
+silences, the target length and a short's keep ranges come from the project record.
 """
 import argparse
 import bisect
@@ -53,6 +64,10 @@ os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")   # before cv2 is imported: n
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".mxf"}
 MODEL = Path(__file__).resolve().parent / "models" / "face_detection_yunet_2023mar.onnx"
 SR = 48000              # audio sample rate of the working copy and everything cut from it
+TOLERANCE = 1.0         # seconds a cut may land from the target length
+RELAX = (0.3, 0.4, 0.5) # gaps tried, in order, when the cut is too short for the target
+TIDY_GAP = 0.6          # --tidy: only pauses longer than this come out ...
+TIDY_PAD = 0.15         # ... and this much stays each side of speech, so such a pause becomes about 0.3 s
 DETECT_W = 640          # faces are found on a frame scaled to this width
 SCENE = 0.30            # ffmpeg scene score that counts as a camera change
 NOSE_AT = 0.365         # thirds layout: the nose this far down the frame, eyes on the upper third line
@@ -65,14 +80,15 @@ NTSC = {29.97: Fraction(30000, 1001), 23.976: Fraction(24000, 1001), 23.98: Frac
 
 # ---------- the project, its format, its files ----------
 
-def context(client, project):
-    """The project folder, its 05_prep folder, the format's numbers and the client's language."""
+def context(client, project, stage="05_prep"):
+    """The project folder, its stage folder (05_prep; 04_hooks times the long video's words the same way), the
+    format's numbers, the client's language and what the record says about the route."""
     pdir = ws.project_dir(client, project)
     cdir = pdir.parent
     rec, _ = ws.read_fm(pdir / "CONTEXT.md")
     name = rec.get("format")
     if not name:
-        ws.stop(f"{pdir.name} has no format yet. Stage 03 sets it (stages/03_format/CONTEXT.md).")
+        ws.stop(f"{pdir.name} has no format yet. Stage 03 sets it (stages/03_route/CONTEXT.md).")
     ffile = ws.SHARED / "formats" / f"{name}.md"
     if not ffile.is_file():
         ws.stop(f"no format file {ws.rel(ffile)}.")
@@ -84,11 +100,62 @@ def context(client, project):
     except (KeyError, ValueError):
         ws.stop(f"{ws.rel(ffile)} needs width, height, fps and max_seconds in its frontmatter.")
     crec, _ = ws.read_fm(cdir / "CONTEXT.md")
-    out = pdir / "05_prep"
+    out = pdir / stage
     out.mkdir(exist_ok=True)
+    route = rec.get("route") or ""
+    try:
+        target = float(rec.get("target_seconds") or 0)
+    except ValueError:
+        ws.stop(f"target_seconds in {pdir.name}'s record is not a number: '{rec.get('target_seconds')}'.")
+    limit = 0.0 if route == "horizontal" else (target or fmt.max)   # 0: no limit
+    if fmt.max and limit > fmt.max:
+        print(f"note: the target {limit:g} s is longer than the {fmt.max:g} s the format allows; the format's limit is used.")
+        limit = fmt.max
     return SimpleNamespace(pdir=pdir, cdir=cdir, out=out, fmt=fmt, title=rec.get("title") or pdir.name,
                            language=crec.get("language") or "auto", vocab=cdir / "vocab.txt",
-                           args=f'"{cdir.name}" "{pdir.name}"')
+                           args=f'"{cdir.name}" "{pdir.name}"', route=route, silences=rec.get("silences") or "agent",
+                           target=target, limit=limit, keep=rec.get("keep") or "", parent=rec.get("parent") or "",
+                           manual=(rec.get("silences") or "agent") == "manual", order=rec.get("order") or "source",
+                           bridge=rec.get("bridge") or "",
+                           group="hooks" if stage == "04_hooks" else "prep")
+
+
+def against_limit(c, length, limit=None):
+    """(seconds over, a phrase) for a length against the project's limit. A limit of 0 is no limit."""
+    limit = c.limit if limit is None else limit
+    if not limit:
+        return 0.0, "no length limit (16:9 long-form)"
+    over = length - limit
+    if over > TOLERANCE:
+        return over, f"**{over:.1f} s over** the {limit:g} s target"
+    if over < -TOLERANCE and c.target:
+        return over, f"**{-over:.1f} s short of** the {limit:g} s target"
+    return over, f"within {TOLERANCE:g} s of the {limit:g} s target" if c.target else f"within the {limit:g} s limit"
+
+
+def hand_cut(c, length, target, tidied_from=None):
+    """What to tell the person about a clip they cut themselves: its length, and what can be done with it. Stage 03
+    asks no length for such a clip; target is the length the person asked for after seeing it (0: none yet);
+    tidied_from is the kept ranges' length before a light tidy."""
+    said = f"Your clip is {length:.1f} s" + (f" after the light tidy (it was {tidied_from:.1f} s)" if tidied_from else "")
+    cap = c.fmt.max
+    warn = (f" It is over the {cap:g} s a {c.fmt.name.replace('x', ':')} video may run (Reels, Shorts), so it has to "
+            f"be made shorter." if cap and length > cap + TOLERANCE else "")
+    if target and length > target + TOLERANCE:
+        return (f"{said}, {length - target:.1f} s over the {target:g} s the person asked for. Choose the sentences to "
+                f"drop (step 4), show the person, and cut again with --keep.")
+    if target and length < target - TOLERANCE:
+        return (f"{said}, {target - length:.1f} s short of the {target:g} s the person asked for. It stays this length: "
+                f"speech is never slowed or stretched, so a clip cannot be made longer. Tell the person.")
+    if target:
+        return f"{said}, within {TOLERANCE:g} s of the {target:g} s the person asked for."
+    if tidied_from:
+        return f"{said}.{warn} Show the person the tidied clip."
+    if warn:
+        return (f"{said}.{warn} Ask the person how many seconds it should be; a light tidy (--tidy: only pauses over "
+                f"{TIDY_GAP:g} s shortened) can come first, if they want it.")
+    return (f"{said}. Ask the person: keep it as it is, make it shorter (they give a length), or a light tidy "
+            f"(--tidy: only pauses over {TIDY_GAP:g} s shortened, their rhythm stays).")
 
 
 def fps_arg(fps):
@@ -98,7 +165,7 @@ def fps_arg(fps):
 def need(c, name, step):
     p = c.out / name
     if not p.exists():
-        ws.stop(f"no 05_prep/{name} for {c.pdir.name}. Run `python _tools/vp.py prep {step} {c.args}` first.")
+        ws.stop(f"no {c.out.name}/{name} for {c.pdir.name}. Run `python _tools/vp.py {c.group} {step} {c.args}` first.")
     return p
 
 
@@ -106,10 +173,10 @@ def redo_gate(c, redo, what):
     """An approved clip is not replaced by accident."""
     if ws.passed(c.out):
         if not redo:
-            ws.stop(f"05_prep is already approved for {c.pdir.name}. {what} replaces what the person approved; "
+            ws.stop(f"{c.out.name} is already approved for {c.pdir.name}. {what} replaces what the person approved; "
                     "add --redo to do it (the approval is cleared and the clip is checked again).")
         (c.out / "check.md").unlink()
-        print("note: the earlier approval of 05_prep was cleared; the person checks the new clip.")
+        print(f"note: the earlier approval of {c.out.name} was cleared; the person checks it again.")
 
 
 def clear(c, names):
@@ -206,14 +273,14 @@ def word_pauses(words, islands):
 # ---------- words: the raw clip, the working copy ----------
 
 def raw_clips(c):
-    d = c.cdir / "raw-clips" / c.pdir.name
+    d = ws.raw_clips_dir(c.pdir)
     return sorted(f for f in d.iterdir() if f.is_file() and f.suffix.lower() in VIDEO) if d.is_dir() else []
 
 
 def pick_clip(c, name):
     clips = raw_clips(c)
     if not clips:
-        ws.stop(f"no raw video clip in {ws.rel(c.cdir / 'raw-clips' / c.pdir.name)}/. Stage 02 brings them in.")
+        ws.stop(f"no raw video clip in {ws.rel(ws.raw_clips_dir(c.pdir))}/. Stage 02 brings them in.")
     listing = ", ".join(f'"{f.name}"' for f in clips)
     if name:
         hit = [f for f in clips if f.name.lower() == name.lower()] or [f for f in clips if f.stem.lower() == name.lower()]
@@ -302,9 +369,8 @@ def write_source_md(c, src, words, shots, islands):
         lines.append(f"- `{t0:.2f}-{t1:.2f}` [{angles}] {spoken(t0, t1):.1f} s spoken: {' '.join(parts)}")
     shot_lines = [f"- shot {s['i']}: `{s['t0']:.2f}-{s['t1']:.2f}` angle {s.get('angle', '?')}, "
                   f"{s.get('faces', 0)} face(s), `{s.get('frame', '')}`" for s in shots]
-    over = src["duration"] - c.fmt.max
-    limit = (f"**{over:.1f} s over the {c.fmt.max:g} s limit** of format `{c.fmt.name}`" if over > 0
-             else f"under the {c.fmt.max:g} s limit of format `{c.fmt.name}`")
+    _, limit = against_limit(c, src["duration"])
+    limit += f" (format `{c.fmt.name}`)"
     voice = f" About {spoken(0, src['duration']):.1f} s of it is voice; the rest is silence the cut takes out." if islands is not None else ""
     text = [f"# Cutting sheet: {c.title}", "",
             f"Source `{src['clip']}`: {src['duration']:.1f} s, {limit}.{voice} Generated by `vp prep words`.", "",
@@ -318,7 +384,7 @@ def write_source_md(c, src, words, shots, islands):
 
 def source_transcript(c, data, clip_name):
     """transcript.md and listen.json for the source, from words.source.json."""
-    n = transcribe.write_transcript(c.out, data, c.title, clip_name, f"python _tools/vp.py prep accept {c.args} <id>")
+    n = transcribe.write_transcript(c.out, data, c.title, clip_name, f"python _tools/vp.py {c.group} accept {c.args} <id>")
     p = c.out / "transcript.md"
     p.write_text(p.read_text(encoding="utf-8").replace("`words.json`", "`words.source.json`"), encoding="utf-8", newline="\n")
     return n
@@ -405,8 +471,8 @@ def shot_frames(out, src, shots):
         sheet.save(out / "shots.jpg", quality=85)
 
 
-def cmd_words(a):
-    c = context(a.client, a.project)
+def cmd_words(a, stage="05_prep"):
+    c = context(a.client, a.project, stage)
     redo_gate(c, a.redo, "Timing the words again")
     raw = pick_clip(c, a.clip)
     info = raw_info(raw)
@@ -420,7 +486,7 @@ def cmd_words(a):
           + (f" ({'; '.join(notes)})" if notes else ""))
     clear(c, ["cut.mp4", "cut.json", "cut.md", "clip.mp4", "track.json", "words.json", "words.prev.json"])
     if same:
-        print("working copy: 05_prep/source.mp4 is already made from this clip; kept")
+        print(f"working copy: {c.out.name}/source.mp4 is already made from this clip; kept")
         p = ws.probe(c.out / "source.mp4")
     else:
         p = working_copy(c, raw, info)
@@ -450,18 +516,34 @@ def cmd_words(a):
     write_source_md(c, src, data["words"], shots, islands)
     angles = len({s.get("angle") for s in shots})
     most = max((s.get("faces", 0) for s in shots), default=0)
-    print(f"{len(shots)} shot(s), {angles} camera angle(s), at most {most} face(s) in a shot -> 05_prep/shots.jpg")
-    over = p["duration"] - c.fmt.max
-    voice = f" ({sum(e - s for s, e in islands):.1f} s of it is voice)" if islands is not None else ""
-    print(f"length: {p['duration']:.1f} s{voice}, "
-          + (f"{over:.1f} s OVER the {c.fmt.max:g} s limit: ask the person about cutting it down"
-             if over > 0 else f"under the {c.fmt.max:g} s limit: no clipping questions"))
-    print(f"listen notes: {n} open" + (" -> the person decides each one (05_prep/transcript.md, Listen)" if n else ""))
+    print(f"{len(shots)} shot(s), {angles} camera angle(s), at most {most} face(s) in a shot -> {c.out.name}/shots.jpg")
+    voiced = sum(e - s for s, e in islands) if islands is not None else p["duration"]
+    voice = f" ({voiced:.1f} s of it is voice)" if islands is not None else ""
+    over, phrase = against_limit(c, voiced if c.silences == "agent" else p["duration"])
+    own = c.manual and c.group != "hooks" and not c.keep        # a clip the person cut: measured, no clipping yet
+    if own:
+        print(f"length: {p['duration']:.1f} s{voice}; the person cut the silences themselves, so it stays whole -> "
+              + hand_cut(c, p["duration"], min(c.target, c.fmt.max or c.target)))
+    elif c.group == "hooks":
+        what = f"hook fishing finds shorts of about {c.limit:g} s in it"
+        phrase = f"{voiced:.1f} s of voice"
+    elif c.keep:
+        what = f"this short's ranges come from hook fishing ({c.parent}): `prep cut` uses them; no clipping questions"
+    elif over > TOLERANCE:
+        what = "the agent chooses what to drop (stage 05 step 4) and shows the person first"
+    elif over < -TOLERANCE:
+        what = "the material is shorter than the target: say so; speech is never slowed or stretched"
+    else:
+        what = "no clipping questions"
+    if not own:
+        print(f"length: {p['duration']:.1f} s{voice}; once the silences are out: {phrase.replace('**', '')} -> {what}")
+    print(f"listen notes: {n} open" + (f" -> the person decides each one ({c.out.name}/transcript.md, Listen)" if n else ""))
     print(f"-> {ws.rel(c.out)}/transcript.md, source.md, words.source.json")
+    return c, data, islands
 
 
-def cmd_accept(a):
-    c = context(a.client, a.project)
+def cmd_accept(a, stage="05_prep"):
+    c = context(a.client, a.project, stage)
     data = ws.read_json(need(c, "words.source.json", "words"))
     transcribe.accept(c.out, a.ids)
     src = ws.read_json(c.out / "source.json", {}) or {}
@@ -476,7 +558,9 @@ def cmd_accept(a):
 
 # ---------- cut ----------
 
-def parse_keep(text, dur):
+def parse_keep(text, dur, any_order=False):
+    """Keep ranges in play order. any_order: a rearranged short (its hook from later, played first) may list a range
+    before an earlier one; ranges still never overlap."""
     if not text:
         return [(0.0, dur)]
     out = []
@@ -490,8 +574,12 @@ def parse_keep(text, dur):
         if a0 >= dur:
             ws.stop(f"--keep range {part} starts after the source ends ({dur:.1f} s).")
         out.append((a0, min(a1, dur)))
-    if any(b[0] < a[1] for a, b in zip(out, out[1:])):
-        ws.stop("--keep ranges must be in order and must not overlap.")
+    srt = sorted(out)
+    if any(b[0] < a[1] for a, b in zip(srt, srt[1:])):
+        ws.stop("--keep ranges must not overlap.")
+    if not any_order and out != srt:
+        ws.stop("--keep ranges must be in source order. Only a rearranged short from hook fishing (order: hook-first "
+                "in its record) may play a later range first.")
     return out
 
 
@@ -519,8 +607,8 @@ def speech_segments(words, islands, keep, gap, pad, dur):
                 runs.append([s, e])
         segs += [[max(s - pad, k0, 0.0), min(e + pad, k1, dur)] for s, e in runs]
     merged = []
-    for s in segs:
-        if merged and s[0] <= merged[-1][1]:
+    for s in segs:                                # pieces that touch going forward join; a jump back never does
+        if merged and merged[-1][0] <= s[0] <= merged[-1][1]:
             merged[-1][1] = max(merged[-1][1], s[1])
         elif s[1] > s[0]:
             merged.append(s)
@@ -528,15 +616,32 @@ def speech_segments(words, islands, keep, gap, pad, dur):
 
 
 def on_grid(segs, fps, total):
-    """Segments as whole frames (first, one past last), in order and never overlapping."""
+    """Segments as whole frames (first, one past last), in play order and never overlapping."""
     out = []
     for s0, s1 in segs:
         f0, f1 = int(round(s0 * fps)), min(int(round(s1 * fps)), total)
-        if out and f0 <= out[-1][1]:
+        if out and out[-1][0] <= f0 <= out[-1][1]:
             out[-1] = (out[-1][0], max(out[-1][1], f1))
         elif f1 > f0:
             out.append((f0, f1))
     return out
+
+
+def select_pass(src, frames, rate, script, dest, wav=None):
+    """The picture of these source frames end to end, in one ffmpeg pass (the frames go forward in the source);
+    with wav, its sound is laid under it."""
+    fps = float(rate)
+    span0, eps = frames[0][0] / fps, 0.5 / fps
+    sel = "+".join(f"between(t,{f0 / fps - span0 - eps:.5f},{f1 / fps - span0 - eps:.5f})" for f0, f1 in frames)
+    script.write_text(f"select='{sel}',setpts=N/FRAME_RATE/TB", encoding="utf-8")
+    try:
+        ws.run([ws.tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{span0:.5f}", "-i", src, *(["-i", wav] if wav else []),
+                "-/filter:v", script, "-map", "0:v:0", *(["-map", "1:a:0"] if wav else ["-an"]), "-r", fps_arg(rate),
+                "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p", "-g", str(max(1, round(fps))),
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
+                *(["-c:a", "aac", "-b:a", "192k"] if wav else []), "-movflags", "+faststart", dest], capture=True)
+    finally:
+        script.unlink(missing_ok=True)
 
 
 def cut_audio(src, frames, fps, dest):
@@ -544,8 +649,8 @@ def cut_audio(src, frames, fps, dest):
     fade = int(SR * 0.005)
     ramp = np.linspace(0, 1, fade, dtype=np.float32)[:, None]
     groups = [[frames[0]]]                       # decode in groups, so far-apart ranges do not load what lies between
-    for f in frames[1:]:
-        if (f[0] - groups[-1][-1][1]) / fps > 20:
+    for f in frames[1:]:                          # a jump back (rearranged short) also starts a new group
+        if f[0] < groups[-1][-1][1] or (f[0] - groups[-1][-1][1]) / fps > 20:
             groups.append([f])
         else:
             groups[-1].append(f)
@@ -578,25 +683,29 @@ def words_on_cut(words, kept, segs, pad):
     """The kept words on the cut's own timeline. A word lands in the piece that holds most of it; where a
     stretched word reaches over a removed pause into the next piece, the next word starts where that
     piece's speech starts."""
-    starts, offsets, acc = [s for s, _ in segs], [], 0.0
+    offsets, acc = [], 0.0
     for s0, s1 in segs:
         offsets.append(acc)
         acc += s1 - s0
+    by_start = sorted(range(len(segs)), key=lambda j: segs[j][0])   # segs are in play order; a rearranged short's are not sorted
+    starts = [segs[j][0] for j in by_start]
     out, last_seg = [], None
     for i in kept:
         w = words[i]
-        j = max(bisect.bisect_right(starts, w["t0"]) - 1, 0)
+        k = max(bisect.bisect_right(starts, w["t0"]) - 1, 0)
         best, over = None, 0.0
-        while j < len(segs) and segs[j][0] < w["t1"]:
+        while k < len(by_start) and segs[by_start[k]][0] < w["t1"]:
+            j = by_start[k]
             o = min(segs[j][1], w["t1"]) - max(segs[j][0], w["t0"])
             if o > over:
                 best, over = j, o
-            j += 1
+            k += 1
         if best is None:
             continue
         s0, s1 = segs[best]
         r0, r1 = max(w["t0"], s0), min(w["t1"], s1)
-        if out and last_seg is not None and best > last_seg and words[out[-1]["src"]]["t1"] > s0:
+        if (out and last_seg is not None and best > last_seg and s0 > segs[last_seg][0]
+                and words[out[-1]["src"]]["t1"] > s0):
             r0 = min(r0, s0 + pad)
         out.append({"w": w["w"], "t0": round(r0 - s0 + offsets[best], 3), "t1": round(r1 - s0 + offsets[best], 3),
                     "p": w["p"], "src": i, "src_t0": w["t0"]})
@@ -624,30 +733,74 @@ def cmd_cut(a):
         speech = {"islands": speech_islands(src)}
         ws.write_json(c.out / "speech.json", speech)
     islands = speech["islands"]
-    limit = a.max if a.max is not None else c.fmt.max
+    if a.tidy and (a.no_cut or a.gap is not None):
+        ws.stop("--tidy sets its own gap; give it without --gap or --no-cut.")
+    if a.target is not None and c.manual and not c.parent:   # the length the person asked for after seeing their clip
+        ws.write_fm(c.pdir / "CONTEXT.md", {"target_seconds": f"{a.target:g}"})
+        c.target = a.target
+        print(f"recorded: the person wants the clip {a.target:g} s (target_seconds in the record)")
+    limit = a.target if a.target is not None else c.limit
     fps, dur = float(c.fmt.fps), info["duration"]
-    keep = parse_keep(a.keep, dur)
-    runs, kept = speech_segments(words, islands, keep, a.gap, a.pad, dur)
+    keep_text = a.keep if a.keep is not None else c.keep
+    if keep_text and a.keep is None:
+        print(f"keep ranges from hook fishing ({c.parent}): {keep_text}")
+    keep = parse_keep(keep_text, dur, any_order=c.order == "hook-first")
+    no_cut = a.no_cut or (c.manual and a.gap is None and not a.tidy)
+    if a.tidy:
+        a.gap, a.pad = TIDY_GAP, TIDY_PAD
+        print(f"--tidy: only pauses longer than {TIDY_GAP:g} s come out, each left about {2 * TIDY_PAD:g} s long")
+    if no_cut:
+        print("the person cut the silences themselves: the kept ranges stay whole; this only measures"
+              if not a.no_cut else "--no-cut: the kept ranges stay whole")
+        a.gap = 0.0
+        runs = [[k0, k1] for k0, k1 in keep]
+        kept = [i for i, w in enumerate(words) if any(w["t0"] >= k0 - 0.05 and w["t1"] <= k1 + 0.05 for k0, k1 in keep)]
+    else:
+        gap_asked = a.gap is not None or a.tidy
+        a.gap = a.gap if a.gap is not None else 0.2
+        runs, kept = speech_segments(words, islands, keep, a.gap, a.pad, dur)
+        if limit and c.target and not gap_asked:   # too short for the target: keep more of the natural pauses
+            def est(r):
+                return sum(f1 - f0 for f0, f1 in on_grid(r, fps, info["frames"])) / fps
+            first = est(runs)
+            for g in RELAX:
+                if est(runs) >= limit - TOLERANCE:
+                    break
+                a.gap = g
+                runs, kept = speech_segments(words, islands, keep, a.gap, a.pad, dur)
+            if est(runs) > first + 0.05:
+                print(f"the cut was short of the {limit:g} s target: pauses up to {a.gap:g} s are kept "
+                      f"({first:.1f} s -> {est(runs):.1f} s)")
+            elif a.gap != 0.2:
+                a.gap = 0.2                      # relaxing kept nothing more: the usual gap, so cut.md stays plain
+                runs, kept = speech_segments(words, islands, keep, a.gap, a.pad, dur)
     frames = on_grid(runs, fps, info["frames"])
     if not frames:
         ws.stop("no speech inside the --keep ranges.")
     clear(c, ["clip.mp4", "track.json", "words.json"])
 
-    span0, eps = frames[0][0] / fps, 0.5 / fps
-    sel = "+".join(f"between(t,{f0 / fps - span0 - eps:.5f},{f1 / fps - span0 - eps:.5f})" for f0, f1 in frames)
-    script, wav = c.out / "select.txt", c.out / "cut.wav"
-    script.write_text(f"select='{sel}',setpts=N/FRAME_RATE/TB", encoding="utf-8")
+    blocks = [[frames[0]]]                        # runs that go forward in the source; a rearranged short has more than one
+    for f in frames[1:]:
+        (blocks[-1].append(f) if f[0] >= blocks[-1][-1][1] else blocks.append([f]))
+    wav = c.out / "cut.wav"
     cut_audio(src, frames, fps, wav)
-    print(f"{len(frames)} piece(s) of speech; cutting the picture...")
+    print(f"{len(frames)} piece(s) of speech" + (f" in {len(blocks)} blocks (rearranged: the hook plays first)"
+                                                  if len(blocks) > 1 else "") + "; cutting the picture...")
+    parts = [c.out / f"cut.part{k}.mp4" for k in range(len(blocks))] if len(blocks) > 1 else []
+    listing = c.out / "cut.parts.txt"
     try:
-        ws.run([ws.tool("ffmpeg"), "-v", "error", "-y", "-ss", f"{span0:.5f}", "-i", src, "-i", wav,
-                "-/filter:v", script, "-map", "0:v:0", "-map", "1:a:0", "-r", fps_arg(c.fmt.fps),
-                "-c:v", "libx264", "-preset", "fast", "-crf", "15", "-pix_fmt", "yuv420p", "-g", str(max(1, round(fps))),
-                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", c.out / "cut.mp4"], capture=True)
+        if not parts:
+            select_pass(src, frames, c.fmt.fps, c.out / "select.txt", c.out / "cut.mp4", wav)
+        else:                                     # ffmpeg's select keeps source order: each block apart, then joined
+            for b, part in zip(blocks, parts):
+                select_pass(src, b, c.fmt.fps, c.out / "select.txt", part)
+            listing.write_text("".join(f"file '{part.name}'\n" for part in parts), encoding="utf-8")
+            ws.run([ws.tool("ffmpeg"), "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", listing.name, "-i", wav.name,
+                    "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", "cut.mp4"], capture=True, cwd=c.out)
     finally:
-        wav.unlink(missing_ok=True)
-        script.unlink(missing_ok=True)
+        for f in [wav, listing, *parts]:
+            f.unlink(missing_ok=True)
     want = sum(f1 - f0 for f0, f1 in frames)
     got = ws.probe(c.out / "cut.mp4")["frames"]
     if abs(got - want) > 1:
@@ -656,6 +809,11 @@ def cmd_cut(a):
 
     segs = [(f0 / fps, f1 / fps) for f0, f1 in frames]
     new_words, length = words_on_cut(words, kept, segs, a.pad)
+    jumps, at = [], 0.0                           # where a rearranged short jumps back in the source, on the cut's timeline
+    for k, (s0, s1) in enumerate(segs):
+        if k and s0 < segs[k - 1][0]:
+            jumps.append(round(at, 3))
+        at += s1 - s0
     in_cut = {w["src"] for w in new_words}
     ends = {i1 for _, i1 in sentences(words, word_pauses(words, islands))}
     lines, start = [], 0                          # the cut's lines: the source's sentences, and a new line at every jump
@@ -671,24 +829,45 @@ def cmd_cut(a):
             dropped.append({"t0": run_[0]["t0"], "t1": run_[-1]["t1"], "text": " ".join(x["w"] for x in run_)})
             run_ = []
     kept_s = sum(k1 - k0 for k0, k1 in keep)
-    over = round(length - limit, 3)
+    over, phrase = against_limit(c, length, limit)
+    over = round(over, 3)
     ws.write_json(c.out / "cut.json", {
         "keep": [[round(k0, 3), round(k1, 3)] for k0, k1 in keep], "gap": a.gap, "pad": a.pad, "fps": fps, "max": limit,
-        "length": round(length, 3), "over": max(over, 0.0), "frames": [list(f) for f in frames],
-        "segments": [[round(s0, 3), round(s1, 3)] for s0, s1 in segs], "lines": lines, "dropped": dropped, "words": new_words})
-    verdict = (f"**{over:.1f} s over the {limit:g} s limit.** Choose what to keep with `--keep` (source seconds from "
-               "`source.md`) and cut again." if over > 0 else f"Within the {limit:g} s limit.")
+        "target": c.target, "silences": ("kept whole (cut by the person)" if no_cut else
+                                         f"tidied: pauses over {TIDY_GAP:g} s shortened" if a.tidy else "cut"),
+        "length": round(length, 3), "over": max(over, 0.0) if limit else 0.0, "frames": [list(f) for f in frames],
+        "segments": [[round(s0, 3), round(s1, 3)] for s0, s1 in segs], "jumps": jumps, "bridge": c.bridge if jumps else "",
+        "lines": lines, "dropped": dropped, "words": new_words})
+    if c.manual and (no_cut or a.tidy):
+        target = a.target if a.target is not None else c.target
+        verdict = hand_cut(c, length, min(target, c.fmt.max) if c.fmt.max and target else target,
+                           tidied_from=sum(k1 - k0 for k0, k1 in keep) if a.tidy else None)
+    elif limit and over > TOLERANCE:
+        verdict = (f"{phrase}. Choose what to keep with `--keep` (source seconds from `source.md`), show the person, "
+                   "and cut again.")
+    elif limit and over < -TOLERANCE and c.target:
+        verdict = (f"{phrase}. There is only this much speech in the kept ranges; speech is never slowed or stretched. "
+                   "Tell the person.")
+    else:
+        verdict = phrase[0].upper() + phrase[1:] + "."
+    how = ("the silences were cut by the person, so the ranges are kept whole" if no_cut else
+           f"once pauses over {a.gap:g} s were shortened (light tidy, about {2 * a.pad:g} s left of each)" if a.tidy else
+           f"once silences over {a.gap:g} s came out ({a.pad * 1000:.0f} ms left each side of speech)")
     md = [f"# Cut: {c.title}", "",
-          f"{dur:.1f} s source, {kept_s:.1f} s kept by `--keep`, **{length:.1f} s** once silences over {a.gap:g} s came out "
-          f"({a.pad * 1000:.0f} ms left each side of speech). {len(segs)} piece(s). {verdict}", "",
-          "Kept ranges (source seconds): " + ", ".join(f"`{k0:.2f}-{k1:.2f}`" for k0, k1 in keep), "",
+          f"{dur:.1f} s source, {kept_s:.1f} s kept by `--keep`, **{length:.1f} s** {how}. {len(segs)} piece(s). {verdict}", "",
+          "Kept ranges (source seconds, in play order): " + ", ".join(f"`{k0:.2f}-{k1:.2f}`" for k0, k1 in keep), "",
+          *([f"**Rearranged:** the hook plays first; the short jumps back in the source at "
+             + ", ".join(f"**{ts(j)}**" for j in jumps) + " of the cut. The person's instruction for the jump: "
+             + (f"\"{c.bridge}\"" if c.bridge else "not given yet: ask them before stage 07.") + "", ""] if jumps else []),
           "## In the cut", ""]
     md += [f"[{ts(new_words[i0]['t0'])}] " + " ".join(w["w"] for w in new_words[i0:i1 + 1]) for i0, i1 in lines]
     md += ["", "## Left out (said in the source, not in the cut)", ""]
     md += [f"- `{d['t0']:.2f}-{d['t1']:.2f}` {d['text']}" for d in dropped] or ["Nothing: only silences came out."]
     (c.out / "cut.md").write_text("\n".join(md) + "\n", encoding="utf-8", newline="\n")
-    print(f"{dur:.1f} s -> {length:.1f} s, {len(new_words)} of {len(words)} words kept. "
-          + (f"OVER the {limit:g} s limit by {over:.1f} s: choose --keep ranges and cut again" if over > 0 else f"within the {limit:g} s limit")
+    print(f"{dur:.1f} s -> {length:.1f} s, {len(new_words)} of {len(words)} words kept. {verdict.replace('**', '')}"
+          + (f" Rearranged: it jumps back at {', '.join(ts(j) for j in jumps)}"
+             + (f"; the person's instruction for the jump: \"{c.bridge}\"." if c.bridge else
+                "; the person has not said how to bridge the jump yet: ask them.") if jumps else "")
           + f" -> {ws.rel(c.out)}/cut.mp4, cut.md")
 
 
@@ -799,15 +978,15 @@ def final_words(c, clip):
         prev = t0
     ws.write_json(c.out / "words.json", {"language": data.get("language", ""), "model": data.get("model", ""), "words": words})
     _, resolved = transcribe.open_notes(c.out, data)
-    over = dur - c.fmt.max
+    _, phrase = against_limit(c, dur)
     md = [f"# Transcript: {c.title}", "",
-          f"The final clip `clip.mp4`: {dur:.1f} s ({'**' + format(over, '.1f') + ' s over** the' if over > 0 else 'within the'} "
-          f"{c.fmt.max:g} s limit), {clip['width']}x{clip['height']}, {clip['fps']:g} fps, {len(words)} words, language "
+          f"The final clip `clip.mp4`: {dur:.1f} s ({phrase}), {clip['width']}x{clip['height']}, {clip['fps']:g} fps, {len(words)} words, language "
           f"`{data.get('language', '?')}`. Times are on the clip's own timeline. Word timings are in `words.json`; this file is "
           "generated from it.", ""]
     md += [f"[{ts(words[i0]['t0'])}] " + " ".join(w["w"] for w in words[i0:i1 + 1]) for i0, i1 in cut.get("lines") or sentences(words)]
     md += ["", "## Left out of the clip", "",
-           f"Said in the source, not in the clip (source seconds). Silences longer than {cut['gap']:g} s came out too.", ""]
+           "Said in the source, not in the clip (source seconds)."
+           + (f" Silences longer than {cut['gap']:g} s came out too." if cut.get("gap") else ""), ""]
     md += [f"- `{d['t0']:.2f}-{d['t1']:.2f}` {d['text']}" for d in cut.get("dropped", [])] or ["Nothing: only silences came out."]
     if resolved:
         md += ["", f"{len(resolved)} listen note(s) kept as said, by the person's decision (`resolved.json`)."]
@@ -830,8 +1009,9 @@ def cmd_frame(a):
     info = ws.probe(cut)
     W, H = info["width"], info["height"]
     layout, why = choose_layout(c, a.layout, W, H)
-    print(f"layout: {layout} ({why}). finding the nose in every frame...")
-    det = detector()
+    same = abs(W / H - tw / th) < 0.02 * tw / th and not a.layout
+    print(f"layout: {layout} ({why})." + (" scaling only, no tracking..." if same else " finding the nose in every frame..."))
+    det = None if same else detector()
     joins, acc = set(), 0
     for f0, f1 in meta.get("frames", [])[:-1]:
         acc += f1 - f0
@@ -844,6 +1024,11 @@ def cmd_frame(a):
         ok, frame = cap.read()
         if not ok:
             break
+        if same:            # the source already has the format's shape: nothing to follow, only count the frames
+            per_frame.append([])
+            heights.append([])
+            i += 1
+            continue
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         found = [f for f in faces(det, frame) if f["score"] >= 0.7]
         if found:   # people, not faces in a thumbnail on a screen behind them
@@ -961,18 +1146,17 @@ def cmd_frame(a):
         "faces_found": round(found_share, 3), "shots": len(edges) - 1, "speaker_switches": switches,
         "nose_from_centre": centre, "thirds": shot_notes, "boxes": [[round(v, 1) for v in b] for b in boxes]})
     words = final_words(c, clip)
-    over = clip["duration"] - c.fmt.max
-    print(f"clip: {tw}x{th}, {clip['fps']:g} fps, {clip['duration']:.1f} s, {len(words)} words. "
-          + (f"OVER the {c.fmt.max:g} s limit by {over:.1f} s" if over > 0 else f"within the {c.fmt.max:g} s limit"))
+    _, phrase = against_limit(c, clip["duration"])
+    print(f"clip: {tw}x{th}, {clip['fps']:g} fps, {clip['duration']:.1f} s, {len(words)} words. {phrase.replace('**', '')}")
     if all(b[2] >= W - 1 for b in boxes):
         print("the whole width of the source is kept, so the speaker sits where the source has them")
     elif centre:
         print(f"nose to centre line: {centre['mean_px']} px on average, within {centre['p95_px']} px in 95% of frames")
-    if found_share < 0.6:
+    if found_share < 0.6 and not same:
         print(f"note: a face was found in only {found_share:.0%} of the frames. Look at the clip closely; the framing holds "
               "its last position where no face is found.")
     print(f"-> {ws.rel(c.out)}/clip.mp4, words.json, transcript.md, track.json")
-    print(f"the person watches clip.mp4 and reads transcript.md; then: python _tools/vp.py check pass {c.args} 05_prep")
+    print(f"the person watches clip.mp4 and reads transcript.md (the raw clip review); then: python _tools/vp.py check pass {c.args} 05_prep")
 
 
 def main(group, argv):
@@ -992,9 +1176,16 @@ def main(group, argv):
     p.add_argument("ids", nargs="+", help="listen note ids from transcript.md")
     p = add("cut")
     p.add_argument("--keep", help="source-second ranges to keep, e.g. 12.4-40.1,55-71.2 (default: all)")
-    p.add_argument("--gap", type=float, default=0.2, help="silences longer than this come out (default 0.2 s)")
-    p.add_argument("--pad", type=float, default=0.03, help="kept on each side of speech (default 0.03 s)")
-    p.add_argument("--max", type=float, help="the clip's length limit in seconds (default: the format's max_seconds)")
+    p.add_argument("--gap", type=float, help="silences longer than this come out (default 0.2 s; relaxed up to 0.5 s when "
+                                             "the cut is short of the target)")
+    p.add_argument("--pad", type=float, default=0.03, help="kept on each side of speech (default 0.03 s = 30 ms)")
+    p.add_argument("--target", "--max", dest="target", type=float,
+                   help="the length aimed for, in seconds (default: target_seconds in the record, else the format's limit). "
+                        "For a clip the person cut, the length they asked for after seeing it: it is recorded")
+    p.add_argument("--no-cut", action="store_true", help="keep the ranges whole: the person cut the silences themselves "
+                                                         "(the default when the record says silences: manual)")
+    p.add_argument("--tidy", action="store_true", help=f"light tidy of a hand-cut clip: only pauses over {TIDY_GAP:g} s "
+                                                       f"come out, each left about {2 * TIDY_PAD:g} s long")
     p.add_argument("--redo", action="store_true", help="replace an already approved clip")
     p = add("frame")
     p.add_argument("--layout", choices=["thirds", "centre"],
@@ -1004,4 +1195,5 @@ def main(group, argv):
     p.add_argument("--words-only", action="store_true", help="rebuild words.json and transcript.md without rendering clip.mp4")
     p.add_argument("--redo", action="store_true", help="replace an already approved clip")
     a = ap.parse_args(argv)
-    return {"words": cmd_words, "accept": cmd_accept, "cut": cmd_cut, "frame": cmd_frame}[a.cmd](a)
+    {"words": cmd_words, "accept": cmd_accept, "cut": cmd_cut, "frame": cmd_frame}[a.cmd](a)
+    return 0

@@ -1,4 +1,4 @@
-"""Stages 07 to 09: the project's Remotion entry, the timeline check, captions, storyboard, scenes and renders.
+"""Stages 08 to 10: the project's Remotion entry, the timeline check, captions, storyboard, scenes and renders.
 
     vp build init      "<client>" "<project>"                    stamp remotion/, link the clip, copy words.json, start edit.json
     vp build words     "<client>" "<project>"                    every word with its index and time, a phrase per line
@@ -14,22 +14,22 @@
 Every picture is drawn by the Remotion engine in _runtime/remotion/ through its one entry, run.mjs, which is
 handed a job file (never a quoted command line). ffmpeg only muxes the clip's own voice under a preview.
 
-init     needs 06_plan passed. Makes clients/<Client>/<project>/remotion/ from _templates/remotion/:
+init     needs 07_plan passed. Makes clients/<Client>/<project>/remotion/ from _templates/remotion/:
          public/aroll.mp4 (a hard link to 05_prep/clip.mp4, or a copy on another drive), src/words.json and a
          starter src/edit.json (format values; the look the person picked and their plan per beat, read from
-         06_plan/answers.json and page.json when they are there). Run again later, it only refreshes the clip
+         07_plan/answers.json and page.json when they are there). Run again later, it only refreshes the clip
          link and words.json.
 check    edit.json against _shared/edit-json.md: beats cover every word in order, captions sit inside their beat,
          key beats have keyWord and scene, scene files exist, colours and fonts come from the look, every asset
-         and font is in public/ with a row in 07_captions/assets.md or is listed there as "needs from you".
+         and font is in public/ with a row in 08_captions/assets.md or is listed there as "needs from you".
 split    first-pass caption pages for beats that have none (breaks at sentence ends, pauses, the limits).
-sheet    -> 07_captions/caption-sheet.png and captions-preview.mp4 (half size, with the voice)
-build    needs 07 passed. -> 08_storyboard/storyboard/NN-<beat>.png (full size), storyboard.png, storyboard.md
-         --guides also writes 08_storyboard/guides/NN-<beat>.jpg: the same frames with the safe zones drawn, for
+sheet    -> 08_captions/caption-sheet.png and captions-preview.mp4 (half size, with the voice)
+build    needs 07 passed. -> 09_storyboard/storyboard/NN-<beat>.png (full size), storyboard.png, storyboard.md
+         --guides also writes 09_storyboard/guides/NN-<beat>.jpg: the same frames with the safe zones drawn, for
          the agent's own look before the sheet is sent.
-scene    needs 08 passed. -> 09_scenes/review/<beat>.png, <beat>_pair.jpg, <beat>.mp4 (half size, with the voice)
-draft    needs 08 passed. -> 09_scenes/draft_vNN.mp4 (half size, timecode and beat id burned in, with the voice)
-picture  needs 09 passed. -> 10_sound/picture.mp4 (full size, crf 16, yuv420p bt709, no audio). Refuses while a
+scene    needs 08 passed. -> 10_scenes/review/<beat>.png, <beat>_pair.jpg, <beat>.mp4 (half size, with the voice)
+draft    needs 08 passed. -> 10_scenes/draft_vNN.mp4 (half size, timecode and beat id burned in, with the voice)
+picture  needs 09 passed. -> 11_sound/picture.mp4 (full size, crf 16, yuv420p bt709, no audio). Refuses while a
          placeholder is still on screen, unless --with-placeholders (a picture to time sound against, not a master).
 studio   Remotion Studio on this project, to look at a scene while writing it.
 """
@@ -64,7 +64,7 @@ def project_format(pdir):
     fm, _ = ws.read_fm(pdir / "CONTEXT.md")
     name = fm.get("format")
     if not name:
-        ws.stop(f"{pdir.name} has no format yet (stages/03_format/CONTEXT.md).")
+        ws.stop(f"{pdir.name} has no format yet (stages/03_route/CONTEXT.md).")
     path = ws.SHARED / "formats" / f"{name}.md"
     if not path.is_file():
         ws.stop(f"no format file _shared/formats/{name}.md.")
@@ -167,11 +167,11 @@ def sec(frame, fps):
     return ws.clock(frame / fps)
 
 
-# ---------- the asset log (07_captions/assets.md) ----------
+# ---------- the asset log (08_captions/assets.md) ----------
 
 def read_assets(pdir):
-    """Rows of 07_captions/assets.md as {file: {"kind", "what", "source", "licence", "needs"}}; file is under remotion/public/."""
-    path = pdir / "07_captions" / "assets.md"
+    """Rows of 08_captions/assets.md as {file: {"kind", "what", "source", "licence", "needs"}}; file is under remotion/public/."""
+    path = pdir / "08_captions" / "assets.md"
     rows, cols = {}, None
     if not path.is_file():
         return rows
@@ -207,7 +207,7 @@ def strip_comments(code):
 def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, final=False):
     """Everything wrong with edit.json and what hangs on it. Returns (errors, notes).
 
-    need: which scene files must exist: "none" (stage 07), "key" (from the storyboard on), "all" (drafts, the picture).
+    need: which scene files must exist: "none" (stage 08), "key" (from the storyboard on), "all" (drafts, the picture).
     final: the picture for the master: anything still waiting on the person is an error, not a note.
     """
     err, note = [], []
@@ -225,7 +225,7 @@ def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, fi
         return err, note
     if not err:
         spoken = int(math.floor(words[-1]["t1"] * fmt["fps"] + 0.5))
-        if total > fmt["max_seconds"] * fmt["fps"]:
+        if fmt["max_seconds"] and total > fmt["max_seconds"] * fmt["fps"]:   # 0 = no limit (16:9 long-form)
             err.append(f"durationInFrames {total} is longer than the format's {fmt['max_seconds']} s.")
         if total < spoken:
             err.append(f"durationInFrames {total} ends before the last word does (frame {spoken}).")
@@ -243,7 +243,7 @@ def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, fi
     pal = look.get("palette") if isinstance(look.get("palette"), dict) else {}
     for k in PALETTE:
         if not HEX.match(str(pal.get(k, ""))):
-            err.append(f"look.palette.{k} is {pal.get(k, '')!r}: copy the person's choice from 06_plan/plan.md as a hex value.")
+            err.append(f"look.palette.{k} is {pal.get(k, '')!r}: copy the person's choice from 07_plan/plan.md as a hex value.")
     for k, v in pal.items():
         if k not in PALETTE and not HEX.match(str(v)):
             err.append(f"look.palette.{k} is {v!r}, not a hex colour.")
@@ -251,22 +251,22 @@ def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, fi
     for k in ("regular", "special"):
         f = fonts.get(k) if isinstance(fonts.get(k), dict) else {}
         if not f.get("family"):
-            err.append(f"look.fonts.{k}.family is empty: copy the person's choice from 06_plan/plan.md.")
+            err.append(f"look.fonts.{k}.family is empty: copy the person's choice from 07_plan/plan.md.")
             continue
         file = f.get("file")
         if not file:
             err.append(f"look.fonts.{k} ({f['family']}) has no file: put the font in remotion/public/fonts/ and name it here "
-                       "(stages/07_captions/references/assets.md).")
+                       "(stages/08_captions/references/assets.md).")
         elif not (public / file).is_file():
             if assets.get(file, {}).get("needs"):
                 (err if final else note).append(f"look.fonts.{k}: {file} is listed as \"{NEEDS}\"; text is set in a fallback font until it arrives.")
             else:
-                err.append(f"look.fonts.{k}.file {file} is not in remotion/public/ and not listed as \"{NEEDS}\" in 07_captions/assets.md.")
+                err.append(f"look.fonts.{k}.file {file} is not in remotion/public/ and not listed as \"{NEEDS}\" in 08_captions/assets.md.")
 
     # beats
     beats = edit.get("beats")
     if not isinstance(beats, list) or not beats:
-        err.append("edit.json has no beats yet: write them from 06_plan/plan.md, one per beat of the plan, covering every word.")
+        err.append("edit.json has no beats yet: write them from 07_plan/plan.md, one per beat of the plan, covering every word.")
         return err, note
     ids, expect, bad_shape = set(), 0, False
     for i, b in enumerate(beats):
@@ -299,7 +299,7 @@ def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, fi
             if not b.get("scene"):
                 err.append(f"{bid}: a key beat needs a scene (the component's file name in remotion/src/scenes/).")
             if not str(b.get("plan") or "").strip():
-                note.append(f"{bid}: a key beat with no plan text. Copy the person's words for it from 06_plan/plan.md.")
+                note.append(f"{bid}: a key beat with no plan text. Copy the person's words for it from 07_plan/plan.md.")
         if b.get("keyOffset") is not None and not isinstance(b.get("keyOffset"), (int, float)):
             err.append(f"{bid}: keyOffset must be seconds (a number).")
         scene = b.get("scene")
@@ -389,7 +389,7 @@ def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, fi
         refs |= {(m, f.name) for m in re.findall(r"[\"'`]((?:assets|fonts)/[^\"'`\s]+)[\"'`]", code)}
     for ref, where in sorted(refs):
         if not (public / ref).is_file() and not assets.get(ref, {}).get("needs"):
-            err.append(f"scenes/{where}: {ref} is not in remotion/public/ and not listed as \"{NEEDS}\" in 07_captions/assets.md.")
+            err.append(f"scenes/{where}: {ref} is not in remotion/public/ and not listed as \"{NEEDS}\" in 08_captions/assets.md.")
 
     # rule 7: everything in public/ carries its source and licence
     for sub in ("assets", "fonts"):
@@ -399,11 +399,11 @@ def validate(pdir, edit, words, fmt, clip=None, need="none", only_scene=None, fi
             key = f.relative_to(public).as_posix()
             row = assets.get(key)
             if row is None:
-                err.append(f"{key} has no row in 07_captions/assets.md (kind, what, file, source, licence).")
+                err.append(f"{key} has no row in 08_captions/assets.md (kind, what, file, source, licence).")
             elif row["needs"]:
                 note.append(f"{key} is in public/ but assets.md still lists it as \"{NEEDS}\": give its row the source and licence.")
             elif not row["source"].strip("- ") or not row["licence"].strip("- ") or row["licence"].strip().lower() in ("unknown", "?", "tbd"):
-                err.append(f"{key}: its row in 07_captions/assets.md needs a source and a licence. Nothing with an unknown licence ships.")
+                err.append(f"{key}: its row in 08_captions/assets.md needs a source and a licence. Nothing with an unknown licence ships.")
     for key, row in assets.items():
         if row["needs"] and not key.startswith("(no file)") and not (public / key).is_file():
             (err if final and any(key == ref for ref, _ in refs) else note).append(
@@ -614,13 +614,13 @@ def find_look(obj):
 
 
 def from_plan(pdir):
-    """What stage 06 left that edit.json starts from: the look the person picked and their plan per beat.
+    """What stage 07 left that edit.json starts from: the look the person picked and their plan per beat.
 
-    06_plan/answers.json holds the person's choices by name ({"look": {"palette", "font"}, "beats": {id: {"plan",
-    "used"}}}); 06_plan/page.json holds what was offered (palettes with a swatch per role, font pairings, the beats
+    07_plan/answers.json holds the person's choices by name ({"look": {"palette", "font"}, "beats": {id: {"plan",
+    "used"}}}); 07_plan/page.json holds what was offered (palettes with a swatch per role, font pairings, the beats
     with their word ranges and options). Returns (look or None, beats). Nothing here is decided by the agent.
     """
-    plan = pdir / "06_plan"
+    plan = pdir / "07_plan"
     ans, page = ws.read_json(plan / "answers.json", None), ws.read_json(plan / "page.json", None)
     if not isinstance(ans, dict):
         return None, []
@@ -651,7 +651,7 @@ def from_plan(pdir):
 
 def cmd_init(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "06_plan")
+    ws.require_pass(pdir, "07_plan")
     fmt = project_format(pdir)
     clip_path = pdir / "05_prep" / "clip.mp4"
     if not clip_path.is_file():
@@ -660,7 +660,7 @@ def cmd_init(a):
     if (clip.get("width"), clip.get("height")) != (fmt["width"], fmt["height"]) or abs(clip.get("fps", 0) - fmt["fps"]) > 0.01:
         ws.stop(f"05_prep/clip.mp4 is {clip.get('width')}x{clip.get('height')} at {clip.get('fps')} fps; the format {fmt['name']} is "
                 f"{fmt['width']}x{fmt['height']} at {fmt['fps']} fps. Stage 05 frames the clip to the format.")
-    if clip["duration"] > fmt["max_seconds"] + 0.05:
+    if fmt["max_seconds"] and clip["duration"] > fmt["max_seconds"] + 0.05:
         ws.stop(f"05_prep/clip.mp4 is {clip['duration']:.1f} s; the format allows {fmt['max_seconds']} s. Stage 05 cuts it down.")
     r = rdir(pdir)
     if (r / "src" / "index.ts").is_file():
@@ -685,8 +685,8 @@ def cmd_init(a):
             if not isinstance(f, dict):
                 continue
             look["fonts"][k].update({x: f[x] for x in ("family", "weight", "style") if f.get(x)})
-            # the font file the plan page showed: under 06_plan/ after `vp plan build`, or a path from the workspace root
-            src = next((c for c in (pdir / "06_plan" / str(f.get("file") or ""), ws.ROOT / str(f.get("file") or "")) if f.get("file") and c.is_file()), None)
+            # the font file the plan page showed: under 07_plan/ after `vp plan build`, or a path from the workspace root
+            src = next((c for c in (pdir / "07_plan" / str(f.get("file") or ""), ws.ROOT / str(f.get("file") or "")) if f.get("file") and c.is_file()), None)
             if src:
                 dest = r / "public" / "fonts" / src.name
                 if not dest.exists():
@@ -698,18 +698,18 @@ def cmd_init(a):
         "aroll": "aroll.mp4", "look": look, "beats": beats, "captions": [], "cues": []})
     print(f"made {ws.rel(r)}/ from _templates/remotion/")
     print(f"edit.json: {fmt['width']}x{fmt['height']}, {fmt['fps']} fps, {clip['frames']} frames ({clip['duration']:.1f} s)")
-    print("  look: " + ("the person's palette and fonts, read from 06_plan/" if found else
-                        "left empty: copy the person's palette and fonts from 06_plan/plan.md"))
+    print("  look: " + ("the person's palette and fonts, read from 07_plan/" if found else
+                        "left empty: copy the person's palette and fonts from 07_plan/plan.md"))
     print("  beats: " + (f"{len(beats)} from the plan, each with the person's own words; key, keyWord and scene are still to add"
-                         if beats else "none yet: write them from 06_plan/plan.md"))
+                         if beats else "none yet: write them from 07_plan/plan.md"))
     for c in copied:
-        print(f"  font copied: remotion/public/{c}. Log it in 07_captions/assets.md with its source and licence.")
+        print(f"  font copied: remotion/public/{c}. Log it in 08_captions/assets.md with its source and licence.")
     print("next: captions and cues (_shared/edit-json.md), then: python _tools/vp.py build check ...")
 
 
 def cmd_check(a):
     pdir = ws.project_dir(a.client, a.project)
-    need = "all" if ws.passed(pdir / "08_storyboard") else ("key" if ws.passed(pdir / "07_captions") else "none")
+    need = "all" if ws.passed(pdir / "09_storyboard") else ("key" if ws.passed(pdir / "08_captions") else "none")
     edit, words, fmt, clip, tl = checked(pdir, need=need, types=not a.no_types, quiet=False)
     keys = [b for b in edit["beats"] if b.get("key")]
     print(f"edit.json ok: {len(edit['beats'])} beats ({len(keys)} key), {len(edit.get('captions') or [])} caption pages, "
@@ -818,7 +818,7 @@ def cmd_sheet(a):
         pages = a.pages
     else:
         pages = pick_pages(edit, words)
-    out = pdir / "07_captions"
+    out = pdir / "08_captions"
     out.mkdir(exist_ok=True)
     first = max(0, tl.word_frame(caps[0]["w0"]) - 6)
     last = min(edit["durationInFrames"] - 1, first + round(a.seconds * tl.fps) - 1)
@@ -837,12 +837,12 @@ def cmd_sheet(a):
 
 def cmd_storyboard(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "07_captions")
+    ws.require_pass(pdir, "08_captions")
     edit, words, fmt, clip, tl = checked(pdir, need="key", types=True, quiet=False)
     keys = [b for b in edit["beats"] if b.get("key")]
     if not keys:
         ws.stop("no beat in edit.json has \"key\": true. The storyboard shows the key moments of the plan.")
-    out = pdir / "08_storyboard"
+    out = pdir / "09_storyboard"
     stills = out / "storyboard"
     stills.mkdir(parents=True, exist_ok=True)
     items = [(i, b, stills / f"{i:02d}-{b['id']}.png") for i, b in enumerate(keys, 1)]
@@ -898,7 +898,7 @@ def cmd_storyboard(a):
 
 def cmd_scene(a):
     pdir = ws.project_dir(a.client, a.project)
-    ws.require_pass(pdir, "08_storyboard")
+    ws.require_pass(pdir, "09_storyboard")
     edit, words = load(pdir)
     beat = next((b for b in edit.get("beats") or [] if b.get("id") == a.beat), None)
     if beat is None:
@@ -910,7 +910,7 @@ def cmd_scene(a):
     s, e = tl.beat_range(beat)
     pad = min(a.pad, 60)
     first, last = max(0, s - pad), min(edit["durationInFrames"], e + pad) - 1
-    out = pdir / "09_scenes" / "review"
+    out = pdir / "10_scenes" / "review"
     out.mkdir(parents=True, exist_ok=True)
     still, clip_out, silent = out / f"{a.beat}.png", out / f"{a.beat}.mp4", scratch(pdir, f"{a.beat}.silent.mp4")
     kf = tl.key_frame(beat)
@@ -922,7 +922,7 @@ def cmd_scene(a):
     mux_voice(pdir, silent, clip_out, first, last - first + 1, tl.fps)
     print(f"{a.beat} ({beat['scene']}): frames {s}-{e - 1} ({sec(s, tl.fps)} to {sec(e, tl.fps)}), still at {sec(kf, tl.fps)}")
     print(f"  {ws.rel(still)}")
-    board = next(iter(sorted((pdir / "08_storyboard" / "storyboard").glob(f"*-{a.beat}.png"))), None)
+    board = next(iter(sorted((pdir / "09_storyboard" / "storyboard").glob(f"*-{a.beat}.png"))), None)
     if board:
         moved, mean = pair_sheet(board, still, out / f"{a.beat}_pair.jpg", a.beat)
         print(f"  {ws.rel(out / f'{a.beat}_pair.jpg')}  (storyboard left, now right; {moved:.1f}% of pixels differ)")
@@ -943,9 +943,9 @@ def beat_table(edit, tl):
 def cmd_render(a):
     pdir = ws.project_dir(a.client, a.project)
     if a.cmd == "draft":
-        ws.require_pass(pdir, "08_storyboard")
+        ws.require_pass(pdir, "09_storyboard")
         edit, words, fmt, clip, tl = checked(pdir, need="all", types=True, quiet=False)
-        out = pdir / "09_scenes"
+        out = pdir / "10_scenes"
         out.mkdir(exist_ok=True)
         n = max([int(m.group(1)) for f in out.glob("draft_v*.mp4") if (m := re.match(r"draft_v(\d+)\.mp4$", f.name))] + [0]) + 1
         dest, silent = out / f"draft_v{n:02d}.mp4", scratch(pdir, f"draft_v{n:02d}.silent.mp4")
@@ -970,9 +970,9 @@ def cmd_render(a):
         print(f"notes go in: {ws.rel(notes)}" + (f" ({len(carried)} row(s) still open in v{n - 1:02d} were carried over)" if carried else ""))
         print(f"render time: {res['seconds']} s")
         return
-    ws.require_pass(pdir, "09_scenes")
+    ws.require_pass(pdir, "10_scenes")
     edit, words, fmt, clip, tl = checked(pdir, need="all", types=True, quiet=False, final=not a.with_placeholders)
-    dest, tmp = pdir / "10_sound" / "picture.mp4", scratch(pdir, "picture.mp4")
+    dest, tmp = pdir / "11_sound" / "picture.mp4", scratch(pdir, "picture.mp4")
     dest.parent.mkdir(exist_ok=True)
     res = run_job(pdir, [{"type": "media", "composition": "Edit", "scale": 1, "crf": 16, "jpegQuality": 95, "x264Preset": "slow",
                           "output": str(tmp), "props": base_props(fmt, clip)}])
@@ -995,7 +995,7 @@ def cmd_render(a):
         ws.stop("the picture is not what edit.json asks for: " + "; ".join(wrong) + f". Left at {tmp} to look at.")
     shutil.move(str(tmp), str(dest))
     print(describe(dest))
-    print(f"  {tags.get('codec_name')}, {tags.get('pix_fmt')}, colour space {tags.get('color_space')}, no audio: ready for stage 10")
+    print(f"  {tags.get('codec_name')}, {tags.get('pix_fmt')}, colour space {tags.get('color_space')}, no audio: ready for stage 11")
     print(f"render time: {res['seconds']} s")
 
 
@@ -1061,7 +1061,7 @@ def main(group, argv):
     if group == "storyboard":
         p = who(sub.add_parser("build"))
         p.add_argument("--beat", nargs="+", help="redo only these key beats' frames")
-        p.add_argument("--guides", action="store_true", help="also write the frames with the safe zones drawn (08_storyboard/guides/)")
+        p.add_argument("--guides", action="store_true", help="also write the frames with the safe zones drawn (09_storyboard/guides/)")
         return cmd_storyboard(ap.parse_args(argv))
     if group == "render":
         who(sub.add_parser("draft"))
